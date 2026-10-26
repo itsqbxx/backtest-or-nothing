@@ -1,4 +1,4 @@
-# backtester
+# Backtest or Nothing
 
 Describe a trading strategy in words, turn it into strict JSON, and backtest it with a
 deterministic Python engine on real Binance candles. A web application with an interactive
