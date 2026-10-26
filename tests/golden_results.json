@@ -1,0 +1,53 @@
+{
+  "_comment": "Reference results from TextToQuant. Never change these numbers to make a test pass: find the cause of a mismatch and explain it. abs_tol null means TextToQuant gave no tolerance; it must be decided explicitly before the test is enabled.",
+  "source": "TextToQuant",
+  "data": [
+    {
+      "symbol": "BTCUSDT",
+      "timeframe": "1d",
+      "start": "2023-10-24",
+      "end": "2026-10-23",
+      "num_candles": 1096,
+      "first_close": 33922.73,
+      "last_close": 81189.43,
+      "warmup_bars": 300,
+      "candles_before_start": 300
+    },
+    {
+      "symbol": "SOLUSDT",
+      "timeframe": "1d",
+      "start": "2023-10-24",
+      "end": "2026-10-23",
+      "first_close": 30.17,
+      "last_close": 102.85,
+      "warmup_bars": 300,
+      "candles_before_start": 300
+    }
+  ],
+  "backtests": [
+    {
+      "id": "sol_sma15_sma30",
+      "strategy_file": "examples/sol_sma15_sma30.json",
+      "expected": {
+        "total_return_pct": {"value": 364.16, "abs_tol": 1.0},
+        "num_trades": {"value": 15, "abs_tol": 0},
+        "max_drawdown_pct": {"value": -29.83, "abs_tol": 0.5},
+        "buy_and_hold_pct": {"value": 240.90, "abs_tol": 0.1}
+      },
+      "hints": [
+        "A total return around +1400% means entry is evaluated on state instead of on state change."
+      ]
+    },
+    {
+      "id": "btc_ema50_stop5",
+      "strategy_file": "examples/btc_ema50_stop5.json",
+      "skip_reason": "Stage 4: stop loss and risk_pct sizing are not implemented yet",
+      "expected": {
+        "total_return_pct": {"value": 17.57, "abs_tol": null},
+        "num_trades": {"value": 2, "abs_tol": 0},
+        "max_drawdown_pct": {"value": -22.62, "abs_tol": null}
+      },
+      "hints": []
+    }
+  ]
+}

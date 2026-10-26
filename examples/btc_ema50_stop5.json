@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "asset": "BTCUSDT",
+  "timeframe": "1d",
+  "start": "2023-10-24",
+  "end": "2026-10-23",
+  "direction": "long",
+  "entry": [
+    {"left": {"ind": "close"}, "op": "above", "right": {"ind": "ema", "period": 50}}
+  ],
+  "exit": [],
+  "sizing": {"type": "risk_pct", "value": 1},
+  "stop_loss_pct": 5,
+  "take_profit_pct": null,
+  "costs": {"fee_pct": 0.05, "slippage_pct": 0.02},
+  "initial_capital": 100000
+}

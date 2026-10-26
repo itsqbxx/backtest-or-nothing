@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "asset": "SOLUSDT",
+  "timeframe": "1d",
+  "start": "2023-10-24",
+  "end": "2026-10-23",
+  "direction": "long",
+  "entry": [
+    {"left": {"ind": "sma", "period": 15}, "op": "above", "right": {"ind": "sma", "period": 30}}
+  ],
+  "exit": [
+    {"left": {"ind": "sma", "period": 15}, "op": "below", "right": {"ind": "sma", "period": 30}}
+  ],
+  "sizing": {"type": "equity_pct", "value": 100},
+  "stop_loss_pct": null,
+  "take_profit_pct": null,
+  "costs": {"fee_pct": 0.05, "slippage_pct": 0.02},
+  "initial_capital": 100000
+}

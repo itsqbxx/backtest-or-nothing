@@ -1,0 +1,114 @@
+# Engine rules
+
+These rules define the backtest semantics. The engine must give the same results as
+TextToQuant (reference numbers in [`tests/golden_results.json`](../tests/golden_results.json)).
+Any change to a rule changes results, so it needs an explicit decision and an update here.
+
+## Scope (Stage 1)
+
+- Long only, at most one open position.
+- Stop loss, take profit and `risk_pct` sizing arrive in Stage 4. Until then the engine rejects
+  strategies that use them (`NotImplementedError`) instead of ignoring them.
+
+## Execution
+
+1. All decisions and fills happen at the candle close.
+2. At most one action (entry or exit) per candle.
+
+## Entry
+
+3. Entry triggers on a **state change**: the combined entry condition (AND of all entry
+   conditions) must be false on the previous candle and true on the current one.
+4. If the combined entry condition is already true on the first candle of the window, the engine
+   waits for the next fresh signal.
+
+## Exit
+
+5. A position is closed at the close of a candle on which at least one exit condition is true
+   (OR, evaluated on state).
+6. If an entry signal and an exit signal fall on the same candle, the engine does nothing.
+7. A position still open at the end of the window is closed at the last close.
+
+## Costs
+
+8. Every trade, entry and exit, costs `fee_pct + slippage_pct` percent of its value. The exit
+   is charged on the position's value at entry, not at exit, to match TextToQuant
+   (decision 4).
+
+## Indicators and warmup
+
+9. Indicators are computed with a warmup of at least 300 candles before `start`
+   (`WARMUP_BARS` in `backtester/engine.py`).
+10. `close`: the candle close.
+11. `sma(n)`: rolling mean of the last `n` closes.
+12. `ema(n)`: `close.ewm(span=n, adjust=False).mean()` (pandas).
+13. `rsi(n)`: Wilder's RSI, smoothing with `alpha = 1/n`.
+
+## Metrics
+
+14. `total_return_pct` = (final equity / initial capital − 1) × 100.
+15. `max_drawdown_pct` = the lowest value of (equity / running peak equity − 1) × 100 over every
+    close in the window. A negative number (0 when there is no drawdown).
+16. `buy_and_hold_pct` = (last close / first close of the window − 1) × 100, without costs.
+
+## Stage 4 rules
+
+17. `risk_pct` sizing: position value = equity × `risk_pct` / `stop_loss_pct`.
+18. Stop loss and take profit are checked against the candle low / high.
+19. If both are hit within one candle, assume the stop loss was hit.
+20. If the price gaps through the level, the fill is at the candle open.
+
+## Decisions
+
+The rules above left these points open. They were decided with the user in Step 3 (Stage 1).
+
+1. **First candle of the window.** No entry is possible on the first window candle, even if the
+   condition was false on the last warmup candle.
+2. **Rule 6 applies in both states.** Flat: an exit condition that is true blocks a fresh entry.
+   In a position: a fresh entry signal blocks the exit on that candle.
+3. **Lost signals.** A blocked entry signal is not carried over; the engine waits for the next
+   false → true change.
+4. **Cost model.** With `c = (fee_pct + slippage_pct) / 100` and allocation
+   `A = equity × sizing.value / 100`: entry notional `= A / (1 + c)`, entry cost
+   `= notional × c`, units `= notional / close`, so cash never goes negative. Exit: proceeds
+   `= units × close`, exit cost `= notional × c` (the entry notional, not the proceeds). So a
+   round trip always costs `2 × c × notional`, whatever the exit price. The fill price is the
+   close; slippage is a cost, not a price move.
+   The user chose this on 2026-10-25 to match TextToQuant: charging the exit cost on the
+   proceeds (the literal reading of rule 8) gave +363.72 % for SOL instead of +364.16 %.
+5. **Equity on a trade candle** is recorded after the trade, costs included.
+6. **num_trades** counts round trips (entry + exit), including the forced close at the end.
+7. **Comparisons.** `above` / `below` are strict; `crosses_above` is `prev left ≤ prev right` and
+   `left > right`; `crosses_below` is `prev left ≥ prev right` and `left < right`.
+8. **Warmup length.** The engine requires at least `WARMUP_BARS` candles before `start`; the CLI
+   and the tests load exactly `WARMUP_BARS`. `ema` and `rsi` are recursive, so a different
+   warmup length gives slightly different values.
+9. **RSI.** Gains and losses are smoothed with `ewm(alpha=1/n, adjust=False)`, seeded with the
+   first price change. When the average loss is 0, RSI = 100 (this includes a flat series).
+10. **Missing indicator values.** Every indicator with a period is NaN until it has `n`
+    observations (pandas `min_periods=n`; the values themselves are unchanged). A NaN on any
+    candle from two candles before `start` to `end` is an error, not a false condition. So a
+    period longer than the warmup is an error.
+11. **Last candle.** No entry on the last window candle: it would be closed again on the same
+    candle (rules 2 and 7).
+12. **Stage 4 (still open).** Stop loss and take profit are not checked on the entry candle,
+    because the entry fills at its close.
+
+## Known differences from TextToQuant
+
+SOL SMA15/SMA30 (`examples/sol_sma15_sma30.json`):
+
+| Metric | Engine | TextToQuant | Tolerance |
+|---|---|---|---|
+| total return | +364.17 % | +364.16 % | ±1.0 |
+| max drawdown | −29.81 % | −29.83 % | ±0.5 |
+| trades | 15 | 15 | exact |
+| buy & hold | +240.90 % | +240.90 % | ±0.1 |
+
+- Total return: without costs the engine gives +373.57 %. With the exit cost charged on the
+  exit value it gave +363.72 %; charged on the entry value (decision 4) it gives +364.17 %.
+  This is the only cost variant tried that reproduces TextToQuant, so TextToQuant very probably
+  charges the exit cost this way. It is one reference only, so a second one should confirm it.
+- The 0.02 pp drawdown gap is not explained yet; the cost variant does not change the drawdown.
+- Entering on state instead of on state change gives +1398 % with 16 trades, which confirms the
+  hint in the golden file.
