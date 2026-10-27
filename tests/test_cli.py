@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -139,3 +141,14 @@ def test_translate_api_error_exits_with_code_1(monkeypatch, capsys):
     fake_translate(monkeypatch, SOL_DRAFT, error="DeepSeek API error: HTTP 401: nope")
     assert main(["translate", SOL_TEXT]) == 1
     assert "error: DeepSeek API error: HTTP 401: nope" in capsys.readouterr().err
+
+
+def test_module_writes_utf8_when_piped():
+    result = subprocess.run(
+        [sys.executable, "-m", "backtester", "describe",
+         str(REPO_ROOT / "examples" / "sol_sma15_sma30.json")],
+        capture_output=True,
+        cwd=REPO_ROOT,
+        check=True,
+    )
+    assert "Wejście: gdy zacznie być spełnione" in result.stdout.decode("utf-8")
