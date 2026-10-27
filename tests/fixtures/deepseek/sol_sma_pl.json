@@ -1,0 +1,28 @@
+{
+  "id": "5b340920-311a-40d5-933b-f6454df606ac",
+  "object": "chat.completion",
+  "created": 1793061418,
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"strategy\": {\"asset\": \"SOLUSDT\", \"direction\": \"long\", \"entry\": [{\"left\": {\"ind\": \"sma\", \"period\": 15}, \"op\": \"above\", \"right\": {\"ind\": \"sma\", \"period\": 30}}], \"exit\": [{\"left\": {\"ind\": \"sma\", \"period\": 15}, \"op\": \"below\", \"right\": {\"ind\": \"sma\", \"period\": 30}}]}, \"assumptions\": [\"SOL odczytany jako para SOLUSDT.\", \"Kupno i sprzedaż oznaczają pozycję długą.\"], \"unsupported\": []}"
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1565,
+    "completion_tokens": 146,
+    "total_tokens": 1711,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "prompt_cache_hit_tokens": 0,
+    "prompt_cache_miss_tokens": 1565
+  },
+  "system_fingerprint": "e72d3c7f663d3e1383b00b3884cb4501"
+}

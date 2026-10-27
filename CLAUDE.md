@@ -52,9 +52,12 @@ py -m venv .venv
 .venv\Scripts\python -m ruff check .
 .venv\Scripts\python -m backtester describe examples/sol_sma15_sma30.json
 .venv\Scripts\python -m backtester run examples/sol_sma15_sma30.json
+.venv\Scripts\python -m backtester translate "opis strategii" --base examples/settings/base.json
+.venv\Scripts\python -m pytest -q -m llm --run-llm
 ```
 
-Tests that need the Binance API carry the `network` pytest marker.
+Tests that need the Binance API carry the `network` pytest marker. Tests that call the paid
+DeepSeek API carry the `llm` marker and run only with `--run-llm` (key in `DEEPSEEK_API_KEY`).
 
 ## Build plan
 

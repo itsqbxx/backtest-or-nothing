@@ -32,6 +32,7 @@ include = ["backtester*"]
 testpaths = ["tests"]
 markers = [
     "network: needs internet access to the Binance public API (deselect with -m \"not network\")",
+    "llm: calls the paid DeepSeek API; skipped unless pytest runs with --run-llm",
 ]
 
 [tool.ruff]

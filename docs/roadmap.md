@@ -10,8 +10,8 @@ understood, and sees a deterministic backtest on real Binance data on an interac
 | 0 | Data from Binance, Parquet cache | done | yes |
 | 1 | Strategy schema, indicators, engine, metrics, CLI | done | yes |
 | 2A | Polish read-back of a strategy (no AI) | done | yes |
-| 2B | Language-model translator: strategy text → strategy JSON | in progress | yes |
-| 3A | Backend: FastAPI, run history in SQLite | planned | yes |
+| 2B | Language-model translator: strategy text → strategy JSON | done | yes |
+| 3A | Backend: FastAPI, run history in SQLite | next | yes |
 | 3B | Frontend: strategy screen, chart, results, history | planned | yes |
 | 3C | Deployment: Docker, server, domain, HTTPS, CI | planned | yes |
 | 3D | Public launch: accounts, limits, legal pages | planned | only if the portal is public |
@@ -47,21 +47,28 @@ The SOL reference test matches TextToQuant.
 - Covers every operand, operator, AND / OR, sizing, costs, capital and the date window.
 - CLI: `python -m backtester describe <strategy.json>`. Offline tests for every construct.
 
-### 2B: language-model translator
+### 2B: language-model translator (done)
 
 - `backtester/translate.py`, outside engine / indicators / metrics: strategy text in any
-  language (decided 2026-10-27; the read-back stays Polish) → strategy JSON through the
-  DeepSeek platform API (decided 2026-10-26). Its API follows the OpenAI
-  format; check its JSON output mode and model names in its documentation when implementing.
-- The pydantic schema (`Strategy.model_json_schema()`) is given to the model as the required
-  output format; every answer still goes through `parse_strategy`.
-- The model must not invent values the text does not contain. It returns the fields it could
-  not fill; the frontend shows them as visible, editable settings (see open decisions).
-- The API key comes from an environment variable and is never stored in the repository.
-- Limits: request timeout, maximum output length, maximum text length.
-- Tests: offline with recorded model answers; an optional `llm` pytest marker for tests that
-  call the real API.
-- CLI: `python -m backtester translate "opis strategii"`.
+  language (decided 2026-10-27; the read-back stays Polish) → draft strategy JSON through the
+  DeepSeek platform API (decided 2026-10-26): model `deepseek-flash`, JSON output mode,
+  thinking disabled, temperature 0.
+- The pydantic schema (`Strategy.model_json_schema()`) and the allowed names are given to the
+  model; every answer still goes through `parse_strategy`.
+- The model leaves out every value the text does not state. Code (not the model) lists the
+  missing fields; the model also returns its `assumptions` (e.g. "SOL" read as SOLUSDT) and the
+  `unsupported` parts of the text (e.g. MACD, a relative date range).
+- The API key comes from the `DEEPSEEK_API_KEY` environment variable and is never stored in
+  the repository.
+- Limits (named constants): request timeout, maximum output tokens, maximum text length.
+- Tests: offline on a fake endpoint and on recorded real answers
+  (`tests/fixtures/deepseek/`, re-recorded with `scripts/record_deepseek_answers.py`); `llm`
+  tests call the real API and run only with `pytest --run-llm`.
+- CLI: `python -m backtester translate "text" [--base settings.json] [-o strategy.json]`.
+  `--base` fills only the settings the text omits (never `entry` / `exit`); the output names
+  every field taken from it. Unsupported parts or fields still missing are an error and no
+  file is written. In the CLI this answers open decision 2; the frontend still decides how
+  to show the fields.
 
 The strict text syntax parser (Lark) planned earlier was dropped on 2026-10-26: the user does
 not write strategies by hand.

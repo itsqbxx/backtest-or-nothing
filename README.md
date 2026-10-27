@@ -4,12 +4,15 @@ Describe a trading strategy in words, turn it into strict JSON, and backtest it 
 deterministic Python engine on real Binance candles. A web application with an interactive
 chart comes later (see the [roadmap](docs/roadmap.md)).
 
-**Status:** Stage 0 (data) and Stage 1 (engine, long only, `1d`) work and reproduce the SOL
+**Status:** Stage 0 (data), Stage 1 (engine, long only, `1d`) and Stage 2 (Polish read-back,
+translation of a strategy text by a language model) work; the engine reproduces the SOL
 reference result. Stop loss, take profit and risk sizing come in Stage 4.
 
 ## How it works
 
 1. A strategy is a strict JSON document: [docs/strategy-schema.md](docs/strategy-schema.md).
+   `backtester/translate.py` can draft it from a text in any language through the DeepSeek
+   API; the draft is validated like any other strategy and read back in Polish by code.
 2. `backtester/data.py` downloads closed candles from the Binance public API (no API key) and
    caches them as Parquet in `data/` (one file per symbol and timeframe; only missing candles
    are downloaded). Incomplete data is an error, never a shorter result.
@@ -65,20 +68,40 @@ It prints total return, buy & hold, max drawdown, the number of trades, final eq
 list of trades. Exit code 2: the file is missing or the strategy is invalid; 1: data or engine
 error.
 
+### From a text to a strategy
+
+`translate` needs a DeepSeek API key in the `DEEPSEEK_API_KEY` environment variable. On
+Windows, set it once in a separate PowerShell window (`setx DEEPSEEK_API_KEY "sk-..."`) and
+open a new terminal; never put the key in a file in the repository.
+
+```bash
+python -m backtester translate "Kupuj SOL, gdy SMA 15 jest powyżej SMA 30, sprzedawaj, gdy jest poniżej." \
+    --base examples/settings/base.json -o my_strategy.json
+python -m backtester run my_strategy.json
+```
+
+The model only fills what the text states. `--base` supplies the settings the text leaves out
+(dates, costs, capital, sizing, ...; never the entry or exit rules), and the output lists every
+field taken from it, the model's assumptions (e.g. `SOL` read as `SOLUSDT`) and the Polish
+read-back to check. If the text asks for something the format cannot express (e.g. MACD) or
+fields are still missing, nothing is written. Exit code 2: invalid input; 1: API error.
+
 ## Tests
 
 ```bash
 pytest -q                     # everything, including tests that call Binance
 pytest -q -m "not network"    # offline tests only
+pytest -q -m llm --run-llm    # real DeepSeek API (paid, needs DEEPSEEK_API_KEY)
 ruff check .
 ```
 
 ## Layout
 
 ```
-backtester/      package: data, schema, indicators, engine, metrics, describe, cli
-examples/        example strategies (JSON)
-tests/           tests and golden_results.json (reference numbers)
+backtester/      package: data, schema, indicators, engine, metrics, describe, translate, cli
+examples/        example strategies (JSON); examples/settings/ holds --base settings files
+scripts/         record_deepseek_answers.py (re-records the model answers used by the tests)
+tests/           tests, golden_results.json (reference numbers), fixtures/ (recorded answers)
 docs/            strategy schema, engine rules, roadmap
 data/            Parquet candle cache (git-ignored)
 ```

@@ -183,6 +183,9 @@ fields later. This also applies inside "costs" and "sizing".
 when the text gives none. Entry conditions are combined with AND, exit conditions with OR.
 - Allowed indicators: {indicators}. Allowed operators: {operators}. Allowed timeframes: \
 {timeframes}. Allowed directions: {directions}. Sizing types: {sizing_types}.
+- "timeframe" only when the text names the candle interval (e.g. "daily candles"); never \
+because it is the only allowed value. "direction" only when the text says long or short, or \
+implies it (e.g. "buy ... sell" means long); say so in "assumptions" when it is implied.
 - Percentages are in percent units: 0.1 means 0.1 %.
 - "asset" is a Binance spot symbol in upper case. If the text names only a coin (e.g. "SOL"), \
 use its USDT pair ("SOLUSDT") and say so in "assumptions".

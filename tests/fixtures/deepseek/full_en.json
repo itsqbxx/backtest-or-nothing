@@ -1,0 +1,28 @@
+{
+  "id": "24884614-6574-4703-bb7f-9aca27be6c6a",
+  "object": "chat.completion",
+  "created": 1793061424,
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"strategy\": {\"asset\": \"ETHUSDT\", \"timeframe\": \"1d\", \"start\": \"2024-01-01\", \"end\": \"2025-12-31\", \"direction\": \"long\", \"entry\": [{\"left\": {\"ind\": \"rsi\", \"period\": 14}, \"op\": \"crosses_above\", \"right\": {\"value\": 30}}], \"exit\": [{\"left\": {\"ind\": \"rsi\", \"period\": 14}, \"op\": \"crosses_above\", \"right\": {\"value\": 70}}], \"sizing\": {\"type\": \"equity_pct\", \"value\": 50}, \"stop_loss_pct\": null, \"take_profit_pct\": null, \"costs\": {\"fee_pct\": 0.1, \"slippage_pct\": 0.05}, \"initial_capital\": 10000}, \"assumptions\": [], \"unsupported\": []}"
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1621,
+    "completion_tokens": 209,
+    "total_tokens": 1830,
+    "prompt_tokens_details": {
+      "cached_tokens": 1408
+    },
+    "prompt_cache_hit_tokens": 1408,
+    "prompt_cache_miss_tokens": 213
+  },
+  "system_fingerprint": "e72d3c7f663d3e1383b00b3884cb4501"
+}

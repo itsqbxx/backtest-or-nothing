@@ -1,0 +1,28 @@
+{
+  "id": "1b96868a-9c79-4a06-b259-e78a110cc06b",
+  "object": "chat.completion",
+  "created": 1793061420,
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"strategy\": {\"asset\": \"BTCUSDT\", \"entry\": [], \"exit\": []}, \"assumptions\": [\"BTC odczytano jako parę BTCUSDT.\"], \"unsupported\": [\"MACD i jego linia sygnału (wskaźnik MACD nie jest obsługiwany)\", \"przecięcie MACD od dołu linii sygnału jako warunek wejścia\", \"przecięcie MACD od góry linii sygnału jako warunek wyjścia\"]}"
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1575,
+    "completion_tokens": 114,
+    "total_tokens": 1689,
+    "prompt_tokens_details": {
+      "cached_tokens": 1408
+    },
+    "prompt_cache_hit_tokens": 1408,
+    "prompt_cache_miss_tokens": 167
+  },
+  "system_fingerprint": "e72d3c7f663d3e1383b00b3884cb4501"
+}
