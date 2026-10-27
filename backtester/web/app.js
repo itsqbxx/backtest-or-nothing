@@ -19,6 +19,8 @@ function route() {
   document.querySelectorAll(".topbar nav a").forEach((link) => {
     link.classList.toggle("active", link.dataset.view === match.view);
   });
+  currentChart?.remove();
+  currentChart = null;
   app.replaceChildren();
   match.render(...hash.match(match.pattern).slice(1));
 }
@@ -323,8 +325,172 @@ function runCard() {
 
 // ---------------------------------------------------------------- other screens
 
-function renderResult(runId) {
-  app.append(el("h1", {}, `Wynik #${runId}`), el("p", { class: "muted" }, "Wkrótce."));
+// ---------------------------------------------------------------- result screen
+
+const number2 = new Intl.NumberFormat("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const price = new Intl.NumberFormat("pl-PL", { maximumSignificantDigits: 8 });
+
+function pct(value) {
+  return `${value > 0 ? "+" : ""}${number2.format(value)} %`;
+}
+
+function day(seconds) {
+  return new Date(seconds * 1000).toLocaleDateString("pl-PL", { timeZone: "UTC" });
+}
+
+function signClass(value) {
+  return value > 0 ? "up" : value < 0 ? "down" : "";
+}
+
+let currentChart = null;  // removed when the view changes
+
+async function renderResult(runId) {
+  app.append(el("h1", {}, `Wynik #${runId}`), el("p", { class: "loading" }, "Wczytuję wynik…"));
+  const { ok, data } = await api("GET", `/api/runs/${runId}`);
+  if (window.location.hash !== `#/wynik/${runId}`) return;  // the user moved on meanwhile
+  app.replaceChildren(el("h1", {}, `Wynik #${runId}`));
+  if (!ok) {
+    app.append(notice("error", "Nie udało się wczytać wyniku:", data.errors));
+    return;
+  }
+  const run = data;
+  const s = run.strategy;
+  app.append(el("p", { class: "muted" },
+    `${s.asset} · ${s.timeframe} · ${s.start} – ${s.end} · uruchomiono `,
+    new Date(run.created_at).toLocaleString("pl-PL")));
+  if (run.input_text) app.append(el("p", { class: "muted small" }, `Opis: „${run.input_text}”`));
+  const actions = el("div", { class: "actions" },
+    el("button", { class: "secondary", onclick: () => openStrategy(run.strategy, run.input_text || "") },
+      "Otwórz w edytorze"));
+  if (run.status !== "ok") {
+    app.append(notice("error", "Ten backtest się nie udał:", [run.error]), actions);
+    return;
+  }
+  const result = run.result;
+  const chartBox = el("div", { class: "chart" });
+  app.append(
+    metricCards(result.metrics, s.initial_capital),
+    el("section", { class: "card" }, chartLegend(result), chartBox),
+    tradesTable(result.trades),
+    actions,
+  );
+  currentChart = drawChart(chartBox, result);
+}
+
+function metricCards(metrics, initialCapital) {
+  const card = (label, value, className = "") =>
+    el("div", { class: "metric" }, el("div", { class: "muted small" }, label),
+      el("div", { class: `metric-value ${className}` }, value));
+  return el("section", { class: "metrics" },
+    card("Zwrot strategii", pct(metrics.total_return_pct), signClass(metrics.total_return_pct)),
+    card("Kup i trzymaj", pct(metrics.buy_and_hold_pct), signClass(metrics.buy_and_hold_pct)),
+    card("Maks. obsunięcie", pct(metrics.max_drawdown_pct), signClass(metrics.max_drawdown_pct)),
+    card("Transakcje", String(metrics.num_trades)),
+    card(`Kapitał końcowy (start ${price.format(initialCapital)})`, number2.format(metrics.final_equity)));
+}
+
+const LINE_COLORS = ["#f7a21b", "#2962ff", "#ab47bc", "#26c6da", "#ec407a", "#9ccc65"];
+
+function chartLegend(result) {
+  return el("div", { class: "legend small" },
+    Object.keys(result.indicators).map((label, i) =>
+      el("span", {}, el("i", { style: `background:${LINE_COLORS[i % LINE_COLORS.length]}` }),
+        label.toUpperCase())),
+    el("span", {}, el("b", { class: "up" }, "▲"), " kupno"),
+    el("span", {}, el("b", { class: "down" }, "▼"), " sprzedaż"),
+    el("span", { class: "muted" }, "dolny panel: kapitał"));
+}
+
+function drawChart(container, result) {
+  const css = getComputedStyle(document.documentElement);
+  const color = (name) => css.getPropertyValue(name).trim();
+  const LC = window.LightweightCharts;
+  const chart = LC.createChart(container, {
+    autoSize: true,
+    layout: {
+      background: { type: "solid", color: color("--surface") },
+      textColor: color("--muted"),
+      panes: { separatorColor: color("--border") },
+    },
+    grid: { vertLines: { color: color("--border") }, horzLines: { color: color("--border") } },
+    rightPriceScale: { borderColor: color("--border") },
+    timeScale: { borderColor: color("--border") },
+    localization: { locale: "pl-PL", priceFormatter: (value) => price.format(value) },
+  });
+
+  const candles = chart.addSeries(LC.CandlestickSeries, {
+    upColor: color("--up"), downColor: color("--down"), borderVisible: false,
+    wickUpColor: color("--up"), wickDownColor: color("--down"),
+  });
+  candles.setData(result.candles);
+  // The default bottom margin pushes a price axis well below zero on a long uptrend.
+  candles.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 0.05 } });
+
+  Object.entries(result.indicators).forEach(([label, points], i) => {
+    const line = chart.addSeries(LC.LineSeries, {
+      color: LINE_COLORS[i % LINE_COLORS.length], lineWidth: 2,
+      priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+    });
+    line.setData(points);
+  });
+
+  LC.createSeriesMarkers(candles, result.markers.map((marker) => {
+    const buy = marker.side === "buy";
+    return {
+      time: marker.time,
+      position: buy ? "belowBar" : "aboveBar",
+      color: buy ? color("--up") : color("--down"),
+      shape: buy ? "arrowUp" : "arrowDown",
+    };
+  }));
+
+  // Equity in a second pane: it shares the time axis, so scrolling and zooming stay in sync.
+  const equity = chart.addSeries(LC.AreaSeries, {
+    lineColor: color("--accent"), topColor: `${color("--accent")}55`,
+    bottomColor: `${color("--accent")}05`, lineWidth: 2, priceLineVisible: false,
+  }, 1);
+  equity.setData(result.equity);
+  chart.panes()[0].setStretchFactor(3);
+
+  chart.timeScale().fitContent();
+  return chart;
+}
+
+function tradesTable(trades) {
+  if (trades.length === 0) {
+    return el("section", { class: "card" }, el("p", { class: "muted" }, "Brak transakcji w tym okresie."));
+  }
+  const DAY = 86400;
+  const rows = trades.map((trade, i) => el("tr", {
+    class: "clickable",
+    title: "Pokaż na wykresie",
+    onclick: () => {
+      // Show the trade with some context around it.
+      const margin = Math.max(5 * DAY, (trade.exit_time - trade.entry_time) / 2);
+      currentChart?.timeScale().setVisibleRange({
+        from: trade.entry_time - margin, to: trade.exit_time + margin,
+      });
+      document.querySelector(".chart")?.closest(".card")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+  },
+    el("td", {}, String(i + 1)),
+    el("td", {}, day(trade.entry_time)),
+    el("td", { class: "num" }, price.format(trade.entry_price)),
+    el("td", {}, day(trade.exit_time)),
+    el("td", { class: "num" }, price.format(trade.exit_price)),
+    el("td", { class: `num ${signClass(trade.return_pct)}` }, pct(trade.return_pct)),
+    el("td", { class: "muted" },
+      trade.exit_reason === "end_of_window" ? "koniec okresu" : "sygnał wyjścia")));
+  return el("section", { class: "card" },
+    el("h2", {}, "Transakcje"),
+    el("p", { class: "muted small" }, "Kliknij wiersz, żeby zobaczyć transakcję na wykresie. Zwrot po kosztach."),
+    el("div", { class: "table-wrap" },
+      el("table", {},
+        el("thead", {}, el("tr", {},
+          [["#"], ["Wejście"], ["Cena", "num"], ["Wyjście"], ["Cena", "num"], ["Zwrot", "num"],
+            ["Powód"]].map(([h, className]) => el("th", { class: className }, h)))),
+        el("tbody", {}, rows))));
 }
 
 function renderHistory() {
