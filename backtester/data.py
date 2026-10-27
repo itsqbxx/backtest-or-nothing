@@ -37,6 +37,10 @@ class DataError(Exception):
     """Candles are missing, incomplete or could not be downloaded."""
 
 
+class BinanceError(DataError):
+    """The Binance API answered with an error (as opposed to a problem with the request)."""
+
+
 def load_candles(
     symbol: str,
     timeframe: str,
@@ -95,7 +99,7 @@ def candles_sha256(candles: pd.DataFrame) -> str:
     Computed from raw int64 / float64 bytes, so it does not depend on the pandas version.
     """
     digest = hashlib.sha256()
-    digest.update(candles.index.asi8.astype("<i8").tobytes())
+    digest.update(candles.index.as_unit("ns").asi8.astype("<i8").tobytes())
     digest.update(candles[COLUMNS].to_numpy(dtype="<f8").tobytes())
     return digest.hexdigest()
 
@@ -172,7 +176,7 @@ def _fetch(
             },
         )
         if response.status_code != 200:
-            raise DataError(
+            raise BinanceError(
                 f"Binance API error for {symbol} {timeframe}: "
                 f"HTTP {response.status_code}: {_error_detail(response)}"
             )

@@ -1,0 +1,272 @@
+"""Offline tests for the HTTP API: synthetic candles, a fake translator, a temporary database."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import httpx
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from backtester import api
+from backtester.data import BinanceError, DataError
+from backtester.engine import ENGINE_VERSION
+from backtester.storage import RunStore
+from backtester.translate import Translation, TranslationError, missing_fields
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SETTINGS = REPO_ROOT / "examples" / "settings" / "base.json"
+START = pd.Timestamp("2024-01-01", tz="UTC")
+WINDOW_CLOSES = [50, 110, 120, 80, 85]
+
+
+def cond(left: dict, op: str, right: dict) -> dict:
+    return {"left": left, "op": op, "right": right}
+
+
+CLOSE = {"ind": "close"}
+STRATEGY = {
+    "schema_version": 1,
+    "asset": "TESTUSDT",
+    "timeframe": "1d",
+    "start": "2024-01-01",
+    "end": "2024-01-05",
+    "direction": "long",
+    "entry": [cond(CLOSE, "above", {"value": 100})],
+    "exit": [cond(CLOSE, "below", {"value": 90})],
+    "sizing": {"type": "equity_pct", "value": 100},
+    "stop_loss_pct": None,
+    "take_profit_pct": None,
+    "costs": {"fee_pct": 0, "slippage_pct": 0},
+    "initial_capital": 100000,
+}
+
+
+def seconds(day: int) -> int:
+    return int((START + pd.Timedelta(days=day)).timestamp())
+
+
+def fake_candles(symbol, timeframe, start, end, warmup_bars=0, *, cache_dir=None):
+    closes = [50.0] * warmup_bars + [float(c) for c in WINDOW_CLOSES]
+    index = pd.date_range(START - pd.Timedelta(days=warmup_bars), periods=len(closes), freq="D")
+    return pd.DataFrame(
+        {"open": closes, "high": closes, "low": closes, "close": closes, "volume": 1.0},
+        index=pd.DatetimeIndex(index, name="open_time"),
+    )
+
+
+def failing_loader(exc: Exception):
+    def load(*args, **kwargs):
+        raise exc
+
+    return load
+
+
+SOL_DRAFT = {
+    "schema_version": 1,
+    "asset": "SOLUSDT",
+    "direction": "long",
+    "entry": [cond({"ind": "sma", "period": 15}, "above", {"ind": "sma", "period": 30})],
+    "exit": [cond({"ind": "sma", "period": 15}, "below", {"ind": "sma", "period": 30})],
+}
+
+
+def fake_translate(draft=SOL_DRAFT, unsupported=(), error=None):
+    def translate(text):
+        if error is not None:
+            raise TranslationError(error)
+        return Translation(draft, missing_fields(draft), ("SOL jako SOLUSDT.",), unsupported)
+
+    return translate
+
+
+@pytest.fixture
+def store(tmp_path):
+    return RunStore(tmp_path / "runs.sqlite3")
+
+
+def client(store, **overrides) -> TestClient:
+    options = dict(store=store, settings_path=SETTINGS, load_candles=fake_candles,
+                   translate=fake_translate())
+    options.update(overrides)
+    return TestClient(api.create_app(**options))
+
+
+def test_health(store):
+    assert client(store).get("/api/health").json() == {
+        "status": "ok", "engine_version": ENGINE_VERSION
+    }
+
+
+def test_describe(store):
+    response = client(store).post("/api/describe", json={"strategy": STRATEGY})
+    assert response.status_code == 200
+    assert "Wejście: gdy zacznie być spełnione: cena zamknięcia powyżej 100." in (
+        response.json()["description"]
+    )
+
+
+def test_describe_invalid_strategy_lists_errors(store):
+    bad = {**STRATEGY, "entry": [cond({"ind": "wma", "period": 3}, "above", CLOSE)]}
+    response = client(store).post("/api/describe", json={"strategy": bad})
+    assert response.status_code == 422
+    assert response.json() == {
+        "errors": ["entry[0].left.ind: unknown indicator 'wma'; allowed: close, sma, ema, rsi"]
+    }
+
+
+def test_backtest_returns_result_and_stores_the_run(store):
+    http = client(store)
+    response = http.post("/api/backtest", json={"strategy": STRATEGY, "input_text": "tekst"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["engine_version"] == ENGINE_VERSION
+    assert len(body["data_sha256"]) == 64
+    assert body["metrics"]["num_trades"] == 1
+    assert body["metrics"]["total_return_pct"] == pytest.approx((80 / 110 - 1) * 100)
+    assert body["trades"][0]["entry_time"] == seconds(1)
+    assert body["trades"][0]["exit_reason"] == "exit_signal"
+    assert body["markers"] == [
+        {"time": seconds(1), "side": "buy", "price": 110.0},
+        {"time": seconds(3), "side": "sell", "price": 80.0},
+    ]
+    assert [candle["time"] for candle in body["candles"]] == [seconds(i) for i in range(5)]
+    assert [candle["close"] for candle in body["candles"]] == WINDOW_CLOSES
+    assert [point["time"] for point in body["equity"]] == [seconds(i) for i in range(5)]
+    assert body["indicators"] == {}
+
+    run = http.get(f"/api/runs/{body['run_id']}").json()
+    assert run["status"] == "ok"
+    assert run["input_text"] == "tekst"
+    assert run["strategy"] == STRATEGY
+    assert run["data_sha256"] == body["data_sha256"]
+    stored = {key: value for key, value in body.items()
+              if key not in ("run_id", "engine_version", "data_sha256")}
+    assert run["result"] == stored
+
+
+def test_backtest_returns_indicator_series(store):
+    strategy = {**STRATEGY, "entry": [cond(CLOSE, "above", {"ind": "sma", "period": 3})]}
+    body = client(store).post("/api/backtest", json={"strategy": strategy}).json()
+    sma = body["indicators"]["sma(3)"]
+    assert [point["time"] for point in sma] == [seconds(i) for i in range(5)]
+    assert [point["value"] for point in sma] == pytest.approx([50, 70, 280 / 3, 310 / 3, 95])
+
+
+def test_invalid_strategy_is_not_run_or_stored(store):
+    bad = {**STRATEGY, "start": "2024-02-01"}
+    response = client(store).post("/api/backtest", json={"strategy": bad})
+    assert response.status_code == 422
+    assert "must be before end" in response.json()["errors"][0]
+    assert store.count() == 0
+
+
+def test_window_longer_than_the_limit_is_refused(store):
+    long = {**STRATEGY, "start": "2010-01-01", "end": "2024-01-05"}
+    response = client(store).post("/api/backtest", json={"strategy": long})
+    assert response.status_code == 422
+    assert f"the limit is {api.MAX_WINDOW_DAYS} days" in response.json()["errors"][0]
+    assert store.count() == 0
+
+
+@pytest.mark.parametrize(
+    ("loader", "status", "message"),
+    [
+        (failing_loader(BinanceError("HTTP 451")), 502, "Binance is unavailable"),
+        (failing_loader(httpx.ConnectError("no route")), 502, "Binance is unavailable"),
+        (failing_loader(DataError("candle is not closed yet")), 422, "not closed yet"),
+    ],
+)
+def test_data_errors_are_mapped_and_stored(store, loader, status, message):
+    response = client(store, load_candles=loader).post("/api/backtest", json={"strategy": STRATEGY})
+    assert response.status_code == status
+    assert message in response.json()["errors"][0]
+    (run,) = store.list()
+    assert run.status == "error"
+    assert message in run.error
+
+
+def test_stage_4_feature_is_refused(store):
+    strategy = {**STRATEGY, "stop_loss_pct": 5}
+    response = client(store).post("/api/backtest", json={"strategy": strategy})
+    assert response.status_code == 422
+    assert "Stage 4" in response.json()["errors"][0]
+
+
+def test_runs_are_listed_newest_first(store):
+    http = client(store)
+    first = http.post("/api/backtest", json={"strategy": STRATEGY}).json()["run_id"]
+    second = http.post("/api/backtest", json={"strategy": STRATEGY}).json()["run_id"]
+
+    body = http.get("/api/runs", params={"limit": 1}).json()
+    assert body["total"] == 2
+    assert [run["id"] for run in body["runs"]] == [second]
+    assert body["runs"][0]["summary"]["num_trades"] == 1
+    assert "result" not in body["runs"][0]
+    assert [r["id"] for r in http.get("/api/runs", params={"offset": 1}).json()["runs"]] == [first]
+
+
+def test_runs_paging_and_unknown_run(store):
+    http = client(store)
+    assert http.get("/api/runs", params={"limit": 0}).status_code == 422
+    assert http.get("/api/runs", params={"offset": -1}).status_code == 422
+    response = http.get("/api/runs/99")
+    assert response.status_code == 404
+    assert response.json() == {"errors": ["run 99 not found"]}
+
+
+def test_parse_fills_settings_and_reads_back(store):
+    body = client(store).post("/api/parse", json={"text": "Kupuj SOL..."}).json()
+    assert body["missing"] == []
+    assert body["filled"] == [
+        "timeframe", "start", "end", "sizing", "stop_loss_pct", "take_profit_pct", "costs",
+        "initial_capital",
+    ]
+    assert body["assumptions"] == ["SOL jako SOLUSDT."]
+    assert body["errors"] == []
+    assert body["draft"]["costs"] == {"fee_pct": 0.05, "slippage_pct": 0.02}
+    assert "Wejście: gdy zacznie być spełnione: SMA(15) powyżej SMA(30)." in body["description"]
+
+
+def test_parse_reports_what_is_still_missing(store, tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"timeframe": "1d"}), encoding="utf-8")
+    body = client(store, settings_path=settings).post("/api/parse", json={"text": "x"}).json()
+    assert body["filled"] == ["timeframe"]
+    assert "costs" in body["missing"]
+    assert body["description"] is None
+
+
+def test_parse_passes_unsupported_parts_through(store):
+    http = client(store, translate=fake_translate(unsupported=("MACD",)))
+    assert http.post("/api/parse", json={"text": "x"}).json()["unsupported"] == ["MACD"]
+
+
+def test_parse_translation_error_is_502(store):
+    http = client(store, translate=fake_translate(error="DeepSeek API error: HTTP 401"))
+    response = http.post("/api/parse", json={"text": "x"})
+    assert response.status_code == 502
+    assert response.json() == {"errors": ["DeepSeek API error: HTTP 401"]}
+
+
+@pytest.mark.parametrize("body", [{"text": ""}, {"text": "x" * 2001}, {}, {"text": "x", "y": 1}])
+def test_parse_rejects_bad_requests(store, body):
+    response = client(store).post("/api/parse", json=body)
+    assert response.status_code == 422
+    assert response.json()["errors"]
+
+
+def test_bad_settings_file_stops_the_app(store, tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text('{"entry": []}', encoding="utf-8")
+    with pytest.raises(RuntimeError, match="cannot contain 'entry'"):
+        api.create_app(store=store, settings_path=settings)
+
+
+def test_cache_locks_are_per_file():
+    locks = api._CacheLocks()
+    assert locks.get("SOLUSDT", "1d") is locks.get("SOLUSDT", "1d")
+    assert locks.get("SOLUSDT", "1d") is not locks.get("BTCUSDT", "1d")

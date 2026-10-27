@@ -1,0 +1,320 @@
+"""HTTP API (FastAPI) in front of the translator, the read-back and the engine.
+
+Run it with:
+
+    python -m uvicorn backtester.api:create_app --factory --port 8000
+
+Every strategy goes through ``schema.parse_strategy``; the Polish read-back comes from
+``describe.py``; every backtest is stored in the run history. Times in responses are UNIX
+seconds (UTC), the format the chart library expects.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pandas as pd
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from backtester import data
+from backtester import translate as translator
+from backtester.describe import describe
+from backtester.engine import ENGINE_VERSION, WARMUP_BARS, BacktestResult, run_backtest
+from backtester.schema import Strategy, StrategyValidationError, parse_strategy
+from backtester.storage import DEFAULT_DB_PATH, MAX_LIST_LIMIT, Run, RunStore, RunSummary
+
+# Settings that /api/parse fills in when the text leaves them out; the response names every
+# field taken from here, and the frontend shows them as editable.
+DEFAULT_SETTINGS_PATH = Path("examples") / "settings" / "base.json"
+# Longest backtest window a request may ask for (about ten years of daily candles).
+MAX_WINDOW_DAYS = 3660
+
+CandleLoader = Callable[..., pd.DataFrame]
+Translator = Callable[[str], translator.Translation]
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ParseRequest(_Body):
+    text: str = Field(min_length=1, max_length=translator.MAX_TEXT_CHARS)
+
+
+class DescribeRequest(_Body):
+    strategy: dict[str, Any]
+
+
+class BacktestRequest(_Body):
+    strategy: dict[str, Any]
+    input_text: str | None = Field(default=None, max_length=translator.MAX_TEXT_CHARS)
+
+
+class ApiError(Exception):
+    def __init__(self, status_code: int, errors: list[str]):
+        self.status_code = status_code
+        self.errors = errors
+
+
+def create_app(
+    *,
+    store: RunStore | None = None,
+    settings_path: Path = DEFAULT_SETTINGS_PATH,
+    cache_dir: Path = data.DEFAULT_CACHE_DIR,
+    load_candles: CandleLoader = data.load_candles,
+    translate: Translator = translator.translate,
+) -> FastAPI:
+    """Build the app. The keyword arguments exist so tests can run without network or files."""
+    store = store if store is not None else RunStore(DEFAULT_DB_PATH)
+    settings = _load_settings(settings_path)
+    cache_locks = _CacheLocks()
+    app = FastAPI(title="Backtest or Nothing", version=ENGINE_VERSION)
+
+    @app.exception_handler(ApiError)
+    def _api_error(_: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"errors": exc.errors})
+
+    @app.exception_handler(RequestValidationError)
+    def _bad_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+        errors = [
+            f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+            for error in exc.errors()
+        ]
+        return JSONResponse(status_code=422, content={"errors": errors})
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"status": "ok", "engine_version": ENGINE_VERSION}
+
+    @app.post("/api/parse")
+    def parse(request: ParseRequest) -> dict[str, Any]:
+        try:
+            translation = translate(request.text)
+        except translator.TranslationError as exc:
+            raise ApiError(502, [str(exc)]) from None
+        draft, filled = translator.fill_missing(translation.draft, settings)
+        missing = translator.missing_fields(draft)
+        response: dict[str, Any] = {
+            "draft": draft,
+            "filled": list(filled),
+            "missing": list(missing),
+            "assumptions": list(translation.assumptions),
+            "unsupported": list(translation.unsupported),
+            "errors": [],
+            "description": None,
+        }
+        if not missing:
+            try:
+                response["description"] = describe(parse_strategy(draft))
+            except StrategyValidationError as exc:
+                response["errors"] = exc.errors
+        return response
+
+    @app.post("/api/describe")
+    def describe_strategy(request: DescribeRequest) -> dict[str, Any]:
+        return {"description": describe(_validate(request.strategy))}
+
+    @app.post("/api/backtest")
+    def backtest(request: BacktestRequest) -> dict[str, Any]:
+        strategy = _validate(request.strategy)
+        _check_window(strategy.start, strategy.end)
+        strategy_json = request.strategy
+
+        def failed(status_code: int, message: str) -> ApiError:
+            store.add(
+                status="error",
+                engine_version=ENGINE_VERSION,
+                strategy=strategy_json,
+                input_text=request.input_text,
+                error=message,
+            )
+            return ApiError(status_code, [message])
+
+        try:
+            with cache_locks.get(strategy.asset, strategy.timeframe):
+                candles = load_candles(
+                    strategy.asset,
+                    strategy.timeframe,
+                    strategy.start,
+                    strategy.end,
+                    warmup_bars=WARMUP_BARS,
+                    cache_dir=cache_dir,
+                )
+            result = run_backtest(strategy, candles)
+        except (data.BinanceError, httpx.HTTPError) as exc:
+            raise failed(502, f"Binance is unavailable: {exc}") from None
+        except (data.DataError, ValueError, NotImplementedError) as exc:
+            raise failed(422, str(exc)) from None
+
+        payload = result_payload(strategy, candles, result)
+        sha = data.candles_sha256(candles)
+        run_id = store.add(
+            status="ok",
+            engine_version=ENGINE_VERSION,
+            strategy=strategy_json,
+            input_text=request.input_text,
+            summary=payload["metrics"],
+            result=payload,
+            data_sha256=sha,
+        )
+        return {"run_id": run_id, "engine_version": ENGINE_VERSION, "data_sha256": sha, **payload}
+
+    @app.get("/api/runs")
+    def list_runs(limit: int = 20, offset: int = 0) -> dict[str, Any]:
+        if not 1 <= limit <= MAX_LIST_LIMIT or offset < 0:
+            raise ApiError(
+                422, [f"limit must be 1..{MAX_LIST_LIMIT} and offset must not be negative"]
+            )
+        return {
+            "total": store.count(),
+            "runs": [_summary_json(run) for run in store.list(limit=limit, offset=offset)],
+        }
+
+    @app.get("/api/runs/{run_id}")
+    def get_run(run_id: int) -> dict[str, Any]:
+        run = store.get(run_id)
+        if run is None:
+            raise ApiError(404, [f"run {run_id} not found"])
+        return _run_json(run)
+
+    return app
+
+
+def result_payload(
+    strategy: Strategy, candles: pd.DataFrame, result: BacktestResult
+) -> dict[str, Any]:
+    """Everything the result screen draws: metrics, trades, chart series and markers."""
+    window = candles.loc[result.equity.index]
+    trades = [
+        {
+            "entry_time": _seconds(trade.entry_time),
+            "entry_price": trade.entry_price,
+            "exit_time": _seconds(trade.exit_time),
+            "exit_price": trade.exit_price,
+            "units": trade.units,
+            "entry_cost": trade.entry_cost,
+            "exit_cost": trade.exit_cost,
+            "pnl": trade.pnl,
+            "return_pct": trade.return_pct,
+            "exit_reason": trade.exit_reason,
+        }
+        for trade in result.trades
+    ]
+    markers = []
+    for trade in trades:
+        markers.append({"time": trade["entry_time"], "side": "buy", "price": trade["entry_price"]})
+        markers.append({"time": trade["exit_time"], "side": "sell", "price": trade["exit_price"]})
+    return {
+        "strategy": {
+            "asset": strategy.asset,
+            "timeframe": strategy.timeframe,
+            "start": str(strategy.start),
+            "end": str(strategy.end),
+        },
+        "metrics": {
+            "total_return_pct": result.total_return_pct,
+            "buy_and_hold_pct": result.buy_and_hold_pct,
+            "max_drawdown_pct": result.max_drawdown_pct,
+            "num_trades": result.num_trades,
+            "final_equity": result.final_equity,
+        },
+        "trades": trades,
+        "markers": markers,
+        "candles": [
+            {"time": time, "open": o, "high": h, "low": low, "close": c}
+            for time, o, h, low, c in zip(
+                _seconds_index(window.index),
+                window["open"].tolist(),
+                window["high"].tolist(),
+                window["low"].tolist(),
+                window["close"].tolist(),
+                strict=True,
+            )
+        ],
+        "equity": _points(result.equity),
+        "indicators": {label: _points(series) for label, series in result.indicators.items()},
+    }
+
+
+class _CacheLocks:
+    """One lock per Parquet cache file, so two requests never write the same file at once.
+
+    This protects the threads of one server process; several worker processes would need a
+    file lock instead.
+    """
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: dict[tuple[str, str], threading.Lock] = {}
+
+    def get(self, symbol: str, timeframe: str) -> threading.Lock:
+        with self._guard:
+            return self._locks.setdefault((symbol, timeframe), threading.Lock())
+
+
+def _load_settings(path: Path) -> dict[str, Any]:
+    try:
+        settings = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"cannot load the settings file {path}: {exc}") from None
+    try:
+        translator.fill_missing({}, settings)  # rejects rules and unknown fields at startup
+    except translator.TranslationError as exc:
+        raise RuntimeError(f"{path}: {exc}") from None
+    return settings
+
+
+def _validate(strategy_json: dict[str, Any]) -> Strategy:
+    try:
+        return parse_strategy(strategy_json)
+    except StrategyValidationError as exc:
+        raise ApiError(422, exc.errors) from None
+
+
+def _check_window(start: date, end: date) -> None:
+    days = (end - start).days + 1
+    if days > MAX_WINDOW_DAYS:
+        raise ApiError(
+            422, [f"the window has {days} days; the limit is {MAX_WINDOW_DAYS} days"]
+        )
+
+
+def _summary_json(run: RunSummary) -> dict[str, Any]:
+    return {
+        "id": run.id,
+        "created_at": run.created_at.isoformat(),
+        "status": run.status,
+        "engine_version": run.engine_version,
+        "input_text": run.input_text,
+        "strategy": run.strategy,
+        "summary": run.summary,
+        "error": run.error,
+    }
+
+
+def _run_json(run: Run) -> dict[str, Any]:
+    return {**_summary_json(run), "data_sha256": run.data_sha256, "result": run.result}
+
+
+def _seconds(ts: pd.Timestamp) -> int:
+    return int(ts.timestamp())
+
+
+def _seconds_index(index: pd.DatetimeIndex) -> list[int]:
+    return index.as_unit("s").asi8.tolist()
+
+
+def _points(series: pd.Series) -> list[dict[str, Any]]:
+    return [
+        {"time": time, "value": value}
+        for time, value in zip(_seconds_index(series.index), series.tolist(), strict=True)
+    ]
