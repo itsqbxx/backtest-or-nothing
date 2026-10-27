@@ -6,6 +6,7 @@ network.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from datetime import UTC, date, datetime
@@ -86,6 +87,17 @@ def load_candles(
     candles = cached.loc[first:last]
     _check_complete(candles, symbol, timeframe, step, window_start, first, last, warmup_bars)
     return candles.copy()
+
+
+def candles_sha256(candles: pd.DataFrame) -> str:
+    """SHA-256 of the open times and OHLCV values, to record exactly which data a run used.
+
+    Computed from raw int64 / float64 bytes, so it does not depend on the pandas version.
+    """
+    digest = hashlib.sha256()
+    digest.update(candles.index.asi8.astype("<i8").tobytes())
+    digest.update(candles[COLUMNS].to_numpy(dtype="<f8").tobytes())
+    return digest.hexdigest()
 
 
 def _validate_args(
