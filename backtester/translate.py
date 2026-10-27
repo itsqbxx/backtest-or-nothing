@@ -41,6 +41,8 @@ TEMPERATURE = 0.0
 # Fields of the strategy the model fills from the text. schema_version is set by this module.
 _NESTED_FIELDS = {"sizing": tuple(Sizing.model_fields), "costs": tuple(Costs.model_fields)}
 _TOP_FIELDS = tuple(name for name in Strategy.model_fields if name != "schema_version")
+# Settings a --base file may supply; the trading rules always come from the text.
+BASE_FIELDS = tuple(name for name in _TOP_FIELDS if name not in ("entry", "exit"))
 
 
 class TranslationError(Exception):
@@ -119,6 +121,37 @@ def missing_fields(draft: dict[str, Any]) -> tuple[str, ...]:
         elif name in _NESTED_FIELDS and isinstance(draft[name], dict):
             missing += [f"{name}.{sub}" for sub in _NESTED_FIELDS[name] if sub not in draft[name]]
     return tuple(missing)
+
+
+def fill_missing(
+    draft: dict[str, Any], base: dict[str, Any]
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """Fill the fields missing from ``draft`` with the values in ``base``.
+
+    Values the text states always win; ``base`` only fills gaps. ``base`` holds settings
+    (any of ``BASE_FIELDS``), never the trading rules. Returns the completed draft and the
+    filled fields, dotted for nested ones. Raises ``TranslationError`` for an invalid base.
+    """
+    if not isinstance(base, dict):
+        raise TranslationError("the base settings must be a JSON object")
+    unknown = [key for key in base if key not in BASE_FIELDS]
+    if unknown:
+        raise TranslationError(
+            f"the base settings cannot contain {', '.join(map(repr, unknown))}; "
+            f"allowed: {', '.join(BASE_FIELDS)}"
+        )
+    merged = dict(draft)
+    filled = []
+    for field in missing_fields(draft):
+        top, _, sub = field.partition(".")
+        if not sub and top in base:
+            merged[top] = base[top]
+        elif sub and isinstance(base.get(top), dict) and sub in base[top]:
+            merged[top] = {**merged[top], sub: base[top][sub]}
+        else:
+            continue
+        filled.append(field)
+    return merged, tuple(filled)
 
 
 def system_prompt() -> str:

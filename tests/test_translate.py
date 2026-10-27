@@ -16,6 +16,7 @@ from backtester.translate import (
     MAX_OUTPUT_TOKENS,
     MAX_TEXT_CHARS,
     TranslationError,
+    fill_missing,
     missing_fields,
     system_prompt,
     translate,
@@ -227,3 +228,44 @@ def test_empty_answer(content):
 def test_unusable_answer(content, message):
     with pytest.raises(TranslationError, match=message):
         run(FakeDeepSeek(content))
+
+
+BASE = {key: value for key, value in FULL_STRATEGY.items() if key not in ("entry", "exit")}
+
+
+def test_fill_missing_fills_only_gaps_and_text_wins():
+    draft = {"schema_version": 1, "asset": "BTCUSDT", "entry": SMA_ENTRY, "exit": SMA_EXIT,
+             "costs": {"fee_pct": 0.1}}
+    merged, filled = fill_missing(draft, BASE)
+    assert merged["asset"] == "BTCUSDT"
+    assert merged["costs"] == {"fee_pct": 0.1, "slippage_pct": 0.02}
+    assert filled == (
+        "timeframe", "start", "end", "direction", "sizing", "stop_loss_pct",
+        "take_profit_pct", "costs.slippage_pct", "initial_capital",
+    )
+    assert missing_fields(merged) == ()
+    assert parse_strategy(merged).costs.fee_pct == 0.1
+    assert draft["costs"] == {"fee_pct": 0.1}  # the input is not modified
+
+
+def test_fill_missing_leaves_what_the_base_lacks():
+    merged, filled = fill_missing({"schema_version": 1, "entry": [], "exit": []},
+                                  {"initial_capital": 5000})
+    assert filled == ("initial_capital",)
+    assert "asset" in missing_fields(merged)
+
+
+def test_fill_missing_with_empty_base_changes_nothing():
+    draft = {"schema_version": 1, "entry": SMA_ENTRY}
+    assert fill_missing(draft, {}) == (draft, ())
+
+
+@pytest.mark.parametrize("key", ["entry", "exit", "schema_version", "fees"])
+def test_base_cannot_hold_rules_or_unknown_fields(key):
+    with pytest.raises(TranslationError, match=f"cannot contain '{key}'; allowed: asset, "):
+        fill_missing({}, {key: []})
+
+
+def test_base_must_be_an_object():
+    with pytest.raises(TranslationError, match="JSON object"):
+        fill_missing({}, [])

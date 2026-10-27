@@ -1,8 +1,9 @@
-"""Command line interface: ``python -m backtester run <strategy.json>``."""
+"""Command line interface: ``python -m backtester run|describe|translate ...``."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from backtester.data import DEFAULT_CACHE_DIR, DataError, load_candles
 from backtester.describe import describe
 from backtester.engine import WARMUP_BARS, BacktestResult, run_backtest
 from backtester.schema import Strategy, StrategyValidationError, parse_strategy
+from backtester.translate import TranslationError, fill_missing, missing_fields, translate
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,9 +32,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     describe_cmd = commands.add_parser("describe", help="print a strategy in Polish")
     describe_cmd.add_argument("strategy", type=Path, help="path to the strategy JSON file")
+    translate_cmd = commands.add_parser(
+        "translate", help="turn a strategy text into strategy JSON (DeepSeek API)"
+    )
+    translate_cmd.add_argument("text", help="the strategy described in words, in quotes")
+    translate_cmd.add_argument(
+        "--base",
+        type=Path,
+        help="JSON file with settings (costs, capital, dates, ...) for fields the text omits",
+    )
+    translate_cmd.add_argument(
+        "-o", "--output", type=Path, help="write the strategy JSON to this file"
+    )
     args = parser.parse_args(argv)
     if args.command == "describe":
         return _describe(args.strategy)
+    if args.command == "translate":
+        return _translate(args.text, args.base, args.output)
     return _run(args.strategy, args.cache_dir)
 
 
@@ -55,6 +71,72 @@ def _describe(path: Path) -> int:
     if strategy is None:
         return 2
     print(describe(strategy))
+    return 0
+
+
+def _translate(text: str, base_path: Path | None, output: Path | None) -> int:
+    base: dict = {}
+    if base_path is not None:
+        try:
+            base = json.loads(base_path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            print(f"error: cannot read {base_path}: {exc}", file=sys.stderr)
+            return 2
+        except ValueError as exc:
+            print(f"error: {base_path}: invalid JSON: {exc}", file=sys.stderr)
+            return 2
+    try:
+        translation = translate(text)
+    except TranslationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    for assumption in translation.assumptions:
+        print(f"assumption: {assumption}")
+    if translation.unsupported:
+        print(
+            "error: the strategy format cannot express these parts of the text:\n"
+            + "\n".join(f"  - {part}" for part in translation.unsupported),
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        draft, filled = fill_missing(translation.draft, base)
+    except TranslationError as exc:
+        print(f"error: {base_path}: {exc}", file=sys.stderr)
+        return 2
+    if filled:
+        print(f"from {base_path}: {', '.join(filled)}")
+    missing = missing_fields(draft)
+    if missing:
+        print(
+            f"error: the text does not state: {', '.join(missing)}\n"
+            "add them to the text, or put the settings in a file given with --base",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        strategy = parse_strategy(draft)
+    except StrategyValidationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    # Schema field order, so the file reads like the examples.
+    strategy_json = json.dumps(
+        {name: draft[name] for name in Strategy.model_fields}, indent=2, ensure_ascii=False
+    )
+    print()
+    print(describe(strategy))
+    print()
+    if output is None:
+        print(strategy_json)
+        return 0
+    try:
+        output.write_text(strategy_json + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"error: cannot write {output}: {exc}", file=sys.stderr)
+        return 1
+    print(f"saved to {output}")
     return 0
 
 
