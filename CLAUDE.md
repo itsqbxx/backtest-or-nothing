@@ -33,7 +33,8 @@ interactive chart comes later.
   `tests/test_describe.py`.
 - Network access only in `backtester/data.py` (Binance) and `backtester/translate.py`
   (DeepSeek, from Stage 2B).
-- File I/O lives in `data.py` (Parquet cache) and `cli.py` (reading strategy files).
+- File I/O lives in `data.py` (Parquet cache), `cli.py` (reading strategy files) and, from
+  Stage 3A, `storage.py` (SQLite run history) and `api.py` (FastAPI server, settings file).
 - From Stage 2 a language model translates the strategy text (any language) into strategy
   JSON. It only produces
   JSON in front of the pipeline: every JSON goes through `schema.py`, the Polish read-back the
@@ -127,6 +128,8 @@ TextToQuant.
   deliberately charged on the position's **entry** value, not its exit value, to match
   TextToQuant (decision 4 in docs/engine-rules.md). Do not change it back to the exit value.
 - A position still open at the end of the window is closed at the last close.
+- `ENGINE_VERSION` in `engine.py` is stored with every run (Stage 3A): bump it with every
+  change that can change a result.
 - Indicators use a warmup of at least 300 candles before `start`.
 - `sma` = rolling mean of closes; `ema` = pandas `ewm(span=n, adjust=False)`; `rsi` = Wilder's
   RSI (`alpha = 1/n`).

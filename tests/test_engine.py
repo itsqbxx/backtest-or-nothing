@@ -6,10 +6,12 @@ The warmup closes are 50, below every entry threshold used here.
 
 from __future__ import annotations
 
+import re
+
 import pandas as pd
 import pytest
 
-from backtester.engine import WARMUP_BARS, run_backtest
+from backtester.engine import ENGINE_VERSION, WARMUP_BARS, run_backtest
 from backtester.schema import parse_strategy
 
 START = pd.Timestamp("2024-01-01", tz="UTC")
@@ -239,3 +241,26 @@ def test_stage4_features_are_rejected_not_ignored(overrides):
     strategy, candles = setup([50, 110], ABOVE_100, BELOW_90, **overrides)
     with pytest.raises(NotImplementedError, match="Stage 4"):
         run_backtest(strategy, candles)
+
+
+def test_result_has_the_used_indicators_over_the_window():
+    entry = [cond(("sma", 3), "above", ("ema", 2)), cond("close", "above", 100)]
+    exit = [cond(("sma", 3), "below", 90), cond(("rsi", 2), "above", 99)]
+    strategy, candles = setup([50, 110, 120, 80, 85], entry, exit)
+
+    result = run_backtest(strategy, candles)
+
+    assert list(result.indicators) == ["sma(3)", "ema(2)", "rsi(2)"]
+    sma = result.indicators["sma(3)"]
+    assert sma.name == "sma(3)"
+    assert list(sma.index) == list(result.equity.index)
+    assert list(sma) == pytest.approx([50, 70, 280 / 3, 310 / 3, 95])
+
+
+def test_close_is_not_listed_as_an_indicator():
+    result = run_backtest(*setup([50, 110], ABOVE_100, BELOW_90))
+    assert result.indicators == {}
+
+
+def test_engine_version_is_a_version_string():
+    assert re.fullmatch(r"\d+\.\d+\.\d+", ENGINE_VERSION)

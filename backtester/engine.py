@@ -15,6 +15,10 @@ from backtester import metrics
 from backtester.indicators import indicator
 from backtester.schema import Condition, Operand, Strategy
 
+# Stored with every run. Bump it with every change that can change a result, so a stored
+# result can always be traced to the rules that produced it.
+ENGINE_VERSION = "1.0.0"
+
 # Indicators need at least this many candles before the window start.
 WARMUP_BARS = 300
 
@@ -46,6 +50,9 @@ class BacktestResult:
     final_equity: float
     equity: pd.Series  # equity at every close of the window, indexed by candle open time
     trades: tuple[Trade, ...]
+    # Every indicator the strategy uses except close, over the window, keyed by its label
+    # (e.g. "sma(15)"), in the order the conditions first use it.
+    indicators: dict[str, pd.Series]
 
 
 @dataclass
@@ -149,6 +156,11 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
         final_equity=final_equity,
         equity=equity_series,
         trades=tuple(trades),
+        indicators={
+            f"{name}({period})": series.iloc[first:stop].rename(f"{name}({period})")
+            for (name, period), series in cache.items()
+            if name != "close"
+        },
     )
 
 
