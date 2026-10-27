@@ -1,6 +1,7 @@
 """Candle data from the Binance public REST API, cached as Parquet in data/.
 
-This is the only module in the package that may use the network.
+Besides ``translate.py`` (DeepSeek), this is the only module in the package that uses the
+network.
 """
 
 from __future__ import annotations

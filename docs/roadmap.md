@@ -10,7 +10,7 @@ understood, and sees a deterministic backtest on real Binance data on an interac
 | 0 | Data from Binance, Parquet cache | done | yes |
 | 1 | Strategy schema, indicators, engine, metrics, CLI | done | yes |
 | 2A | Polish read-back of a strategy (no AI) | done | yes |
-| 2B | Language-model translator: Polish text → strategy JSON | next | yes |
+| 2B | Language-model translator: strategy text → strategy JSON | in progress | yes |
 | 3A | Backend: FastAPI, run history in SQLite | planned | yes |
 | 3B | Frontend: strategy screen, chart, results, history | planned | yes |
 | 3C | Deployment: Docker, server, domain, HTTPS, CI | planned | yes |
@@ -49,8 +49,9 @@ The SOL reference test matches TextToQuant.
 
 ### 2B: language-model translator
 
-- `backtester/translate.py`, outside engine / indicators / metrics: Polish text → strategy
-  JSON through the DeepSeek platform API (decided 2026-10-26). Its API follows the OpenAI
+- `backtester/translate.py`, outside engine / indicators / metrics: strategy text in any
+  language (decided 2026-10-27; the read-back stays Polish) → strategy JSON through the
+  DeepSeek platform API (decided 2026-10-26). Its API follows the OpenAI
   format; check its JSON output mode and model names in its documentation when implementing.
 - The pydantic schema (`Strategy.model_json_schema()`) is given to the model as the required
   output format; every answer still goes through `parse_strategy`.
