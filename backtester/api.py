@@ -190,8 +190,20 @@ def create_app(
         return _run_json(run)
 
     # Registered last: every path the API routes above do not match is a frontend file.
-    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    app.mount("/", _RevalidatedStaticFiles(directory=WEB_DIR, html=True), name="web")
     return app
+
+
+class _RevalidatedStaticFiles(StaticFiles):
+    """Static files the browser must revalidate on every load, so an update shows at once.
+
+    An unchanged file still costs no download: the ETag check answers 304 Not Modified.
+    """
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def result_payload(

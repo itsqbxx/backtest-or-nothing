@@ -1,0 +1,5 @@
+# Text files are stored and checked out with LF line endings on every system.
+* text=auto eol=lf
+
+# Third-party files are kept byte for byte as downloaded.
+backtester/web/vendor/** -text

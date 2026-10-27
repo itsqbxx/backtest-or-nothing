@@ -294,3 +294,11 @@ def test_pinned_chart_library_version():
     assert "Lightweight Charts" in library.read_text(encoding="utf-8")[:200]
     assert "v5.2.1" in library.read_text(encoding="utf-8")[:200]
     assert (api.WEB_DIR / "vendor" / "lightweight-charts-LICENSE.txt").exists()
+
+
+def test_frontend_files_are_revalidated_on_every_load(store):
+    http = client(store)
+    first = http.get("/app.js")
+    assert first.headers["cache-control"] == "no-cache"
+    again = http.get("/app.js", headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304
