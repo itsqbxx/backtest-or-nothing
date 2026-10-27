@@ -1,4 +1,4 @@
-"""Command line interface: ``python -m backtester run|describe|translate ...``."""
+"""Command line interface: ``python -m backtester run|describe|translate|serve ...``."""
 
 from __future__ import annotations
 
@@ -8,12 +8,18 @@ import sys
 from pathlib import Path
 
 import httpx
+import uvicorn
 
 from backtester.data import DEFAULT_CACHE_DIR, DataError, load_candles
 from backtester.describe import describe
 from backtester.engine import WARMUP_BARS, BacktestResult, run_backtest
 from backtester.schema import Strategy, StrategyValidationError, parse_strategy
 from backtester.translate import TranslationError, fill_missing, missing_fields, translate
+
+# The API listens on this computer only by default; until HTTPS and a password exist
+# (Stage 3C) it must not be reachable from other machines.
+SERVE_HOST = "127.0.0.1"
+SERVE_PORT = 8000
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -44,7 +50,18 @@ def main(argv: list[str] | None = None) -> int:
     translate_cmd.add_argument(
         "-o", "--output", type=Path, help="write the strategy JSON to this file"
     )
+    serve_cmd = commands.add_parser("serve", help="start the HTTP API (FastAPI + uvicorn)")
+    serve_cmd.add_argument(
+        "--host",
+        default=SERVE_HOST,
+        help=f"address to listen on (default: {SERVE_HOST}, this computer only)",
+    )
+    serve_cmd.add_argument(
+        "--port", type=int, default=SERVE_PORT, help=f"port (default: {SERVE_PORT})"
+    )
     args = parser.parse_args(argv)
+    if args.command == "serve":
+        return _serve(args.host, args.port)
     if args.command == "describe":
         return _describe(args.strategy)
     if args.command == "translate":
@@ -71,6 +88,11 @@ def _describe(path: Path) -> int:
     if strategy is None:
         return 2
     print(describe(strategy))
+    return 0
+
+
+def _serve(host: str, port: int) -> int:
+    uvicorn.run("backtester.api:create_app", factory=True, host=host, port=port)
     return 0
 
 

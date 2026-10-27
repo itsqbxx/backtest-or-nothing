@@ -55,6 +55,7 @@ py -m venv .venv
 .venv\Scripts\python -m backtester run examples/sol_sma15_sma30.json
 .venv\Scripts\python -m backtester translate "opis strategii" --base examples/settings/base.json
 .venv\Scripts\python -m pytest -q -m llm --run-llm
+.venv\Scripts\python -m backtester serve        # API on http://127.0.0.1:8000 (/docs)
 ```
 
 Tests that need the Binance API carry the `network` pytest marker. Tests that call the paid

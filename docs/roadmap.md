@@ -11,8 +11,8 @@ understood, and sees a deterministic backtest on real Binance data on an interac
 | 1 | Strategy schema, indicators, engine, metrics, CLI | done | yes |
 | 2A | Polish read-back of a strategy (no AI) | done | yes |
 | 2B | Language-model translator: strategy text → strategy JSON | done | yes |
-| 3A | Backend: FastAPI, run history in SQLite | next | yes |
-| 3B | Frontend: strategy screen, chart, results, history | planned | yes |
+| 3A | Backend: FastAPI, run history in SQLite | done | yes |
+| 3B | Frontend: strategy screen, chart, results, history | next | yes |
 | 3C | Deployment: Docker, server, domain, HTTPS, CI | planned | yes |
 | 3D | Public launch: accounts, limits, legal pages | planned | only if the portal is public |
 | 4 | Stop loss, take profit, risk sizing, 4h / 1h, more assets | planned | no |
@@ -73,7 +73,13 @@ The SOL reference test matches TextToQuant.
 The strict text syntax parser (Lark) planned earlier was dropped on 2026-10-26: the user does
 not write strategies by hand.
 
-## Stage 3A: backend (FastAPI)
+## Stage 3A: backend (FastAPI) (done)
+
+Implemented in `backtester/api.py` (started with `python -m backtester serve`, on
+`127.0.0.1` by default) and `backtester/storage.py`. Decided 2026-10-27: `/api/parse` fills
+the settings a text omits from `examples/settings/base.json` and lists them (open decision 2
+for the API); a window may be at most `MAX_WINDOW_DAYS = 3660` days; failed runs that passed
+validation are stored with status `error`. The plan as written before implementation:
 
 Endpoints:
 
@@ -95,7 +101,7 @@ Endpoints:
 - Error mapping: invalid strategy → 422 with the list of problems; Stage 4 feature → 422;
   data problem → clear message; Binance unreachable → 502.
 - Tests with FastAPI's test client, offline (fake data, recorded model answers).
-- New dependencies: `fastapi`, `uvicorn`, the language-model SDK.
+- New dependencies: `fastapi`, `uvicorn` (the DeepSeek API is called with `httpx`, no SDK).
 
 ## Stage 3B: frontend
 

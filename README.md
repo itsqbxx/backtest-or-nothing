@@ -4,9 +4,9 @@ Describe a trading strategy in words, turn it into strict JSON, and backtest it 
 deterministic Python engine on real Binance candles. A web application with an interactive
 chart comes later (see the [roadmap](docs/roadmap.md)).
 
-**Status:** Stage 0 (data), Stage 1 (engine, long only, `1d`) and Stage 2 (Polish read-back,
-translation of a strategy text by a language model) work; the engine reproduces the SOL
-reference result. Stop loss, take profit and risk sizing come in Stage 4.
+**Status:** Stage 0 (data), Stage 1 (engine, long only, `1d`), Stage 2 (Polish read-back,
+translation of a strategy text by a language model) and Stage 3A (HTTP API with run history)
+work; the engine reproduces the SOL reference result. The web frontend is next. Stop loss, take profit and risk sizing come in Stage 4.
 
 ## How it works
 
@@ -86,6 +86,30 @@ field taken from it, the model's assumptions (e.g. `SOL` read as `SOLUSDT`) and 
 read-back to check. If the text asks for something the format cannot express (e.g. MACD) or
 fields are still missing, nothing is written. Exit code 2: invalid input; 1: API error.
 
+### HTTP API
+
+```bash
+python -m backtester serve              # http://127.0.0.1:8000, this computer only
+python -m backtester serve --port 9000
+```
+
+Open `http://127.0.0.1:8000/docs` for an interactive page that lists every endpoint and can
+send requests. Run history is stored in `data/runs.sqlite3`; `/api/parse` fills the settings
+a text leaves out from `examples/settings/base.json` and lists every field it filled.
+
+| Endpoint | Input | Output |
+|---|---|---|
+| `GET /api/health` | | status, engine version |
+| `POST /api/parse` | `{"text": ...}` | draft strategy, filled / missing fields, assumptions, unsupported parts, Polish read-back |
+| `POST /api/describe` | `{"strategy": {...}}` | Polish read-back |
+| `POST /api/backtest` | `{"strategy": {...}, "input_text": ...}` | run id, metrics, trades, candles, equity, indicator series, buy / sell markers |
+| `GET /api/runs?limit=&offset=` | | past runs, newest first |
+| `GET /api/runs/{id}` | | one run with its full result |
+
+Errors are `{"errors": [...]}`: 422 for an invalid request or strategy, a Stage 4 feature or a
+data problem; 404 for an unknown run; 502 when Binance or DeepSeek fails. Times are UNIX
+seconds (UTC). The server has no password yet: keep it on `127.0.0.1` until Stage 3C.
+
 ## Tests
 
 ```bash
@@ -98,10 +122,11 @@ ruff check .
 ## Layout
 
 ```
-backtester/      package: data, schema, indicators, engine, metrics, describe, translate, cli
+backtester/      package: data, schema, indicators, engine, metrics, describe, translate,
+                 storage (run history), api (FastAPI), cli
 examples/        example strategies (JSON); examples/settings/ holds --base settings files
 scripts/         record_deepseek_answers.py (re-records the model answers used by the tests)
 tests/           tests, golden_results.json (reference numbers), fixtures/ (recorded answers)
 docs/            strategy schema, engine rules, roadmap
-data/            Parquet candle cache (git-ignored)
+data/            Parquet candle cache and runs.sqlite3 run history (git-ignored)
 ```

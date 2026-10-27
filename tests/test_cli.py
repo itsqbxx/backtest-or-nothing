@@ -152,3 +152,14 @@ def test_module_writes_utf8_when_piped():
         check=True,
     )
     assert "Wejście: gdy zacznie być spełnione" in result.stdout.decode("utf-8")
+
+
+def test_serve_starts_the_api_on_this_computer_only(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **kwargs: calls.append((app, kwargs)))
+    assert main(["serve"]) == 0
+    assert main(["serve", "--port", "9000"]) == 0
+    assert calls == [
+        ("backtester.api:create_app", {"factory": True, "host": "127.0.0.1", "port": 8000}),
+        ("backtester.api:create_app", {"factory": True, "host": "127.0.0.1", "port": 9000}),
+    ]
