@@ -270,3 +270,27 @@ def test_cache_locks_are_per_file():
     locks = api._CacheLocks()
     assert locks.get("SOLUSDT", "1d") is locks.get("SOLUSDT", "1d")
     assert locks.get("SOLUSDT", "1d") is not locks.get("BTCUSDT", "1d")
+
+
+def test_frontend_is_served_at_the_root(store):
+    http = client(store)
+    page = http.get("/")
+    assert page.status_code == 200
+    assert page.headers["content-type"].startswith("text/html")
+    assert '<html lang="pl">' in page.text
+    for path in ("/app.js", "/style.css", "/vendor/lightweight-charts.standalone.production.js"):
+        assert http.get(path).status_code == 200, path
+
+
+def test_api_routes_win_over_frontend_files(store):
+    http = client(store)
+    assert http.get("/api/health").json()["status"] == "ok"
+    assert http.get("/api/runs/99").json() == {"errors": ["run 99 not found"]}
+    assert http.get("/missing.js").status_code == 404
+
+
+def test_pinned_chart_library_version():
+    library = api.WEB_DIR / "vendor" / "lightweight-charts.standalone.production.js"
+    assert "Lightweight Charts" in library.read_text(encoding="utf-8")[:200]
+    assert "v5.2.1" in library.read_text(encoding="utf-8")[:200]
+    assert (api.WEB_DIR / "vendor" / "lightweight-charts-LICENSE.txt").exists()

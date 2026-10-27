@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backtest or Nothing</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/strategia">Backtest or Nothing</a>
+    <nav>
+      <a href="#/strategia" data-view="strategia">Strategia</a>
+      <a href="#/historia" data-view="historia">Historia</a>
+    </nav>
+  </header>
+
+  <main id="app" aria-live="polite"></main>
+
+  <footer class="footer">
+    <p>
+      Wyniki pochodzą z testu na danych historycznych z Binance i nie są poradą inwestycyjną.
+      Wyniki z przeszłości nie gwarantują przyszłych zysków.
+    </p>
+    <p class="muted">
+      Wykresy: <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView
+      Lightweight Charts™</a> (Apache License 2.0).
+    </p>
+  </footer>
+
+  <script src="/vendor/lightweight-charts.standalone.production.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

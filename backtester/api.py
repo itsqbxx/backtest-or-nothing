@@ -23,6 +23,7 @@ import pandas as pd
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from backtester import data
@@ -35,6 +36,8 @@ from backtester.storage import DEFAULT_DB_PATH, MAX_LIST_LIMIT, Run, RunStore, R
 # Settings that /api/parse fills in when the text leaves them out; the response names every
 # field taken from here, and the frontend shows them as editable.
 DEFAULT_SETTINGS_PATH = Path("examples") / "settings" / "base.json"
+# The frontend: static HTML / CSS / JavaScript, served at /.
+WEB_DIR = Path(__file__).resolve().parent / "web"
 # Longest backtest window a request may ask for (about ten years of daily candles).
 MAX_WINDOW_DAYS = 3660
 
@@ -186,6 +189,8 @@ def create_app(
             raise ApiError(404, [f"run {run_id} not found"])
         return _run_json(run)
 
+    # Registered last: every path the API routes above do not match is a frontend file.
+    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
     return app
 
 
