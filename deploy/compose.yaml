@@ -30,11 +30,11 @@ services:
       app:
         condition: service_healthy
     env_file: ${HOME}/.config/backtest-or-nothing/caddy.env
-    # Docker bypasses ufw, so the site is published only on these two addresses (home network
-    # and Tailscale), never on 0.0.0.0.
+    # Docker bypasses ufw, so the site is published only on the Tailscale address, never on
+    # 0.0.0.0: devices on the home network without Tailscale cannot reach it, and the password
+    # always travels encrypted (Tailscale) although the site itself is plain HTTP.
     ports:
-      - "${LAN_IP:?set LAN_IP in deploy/.env}:${PORT:?set PORT in deploy/.env}:8090"
-      - "${TAILSCALE_IP:?set TAILSCALE_IP in deploy/.env}:${PORT}:8090"
+      - "${TAILSCALE_IP:?set TAILSCALE_IP in deploy/.env}:${PORT:?set PORT in deploy/.env}:8090"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

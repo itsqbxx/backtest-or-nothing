@@ -1,5 +1,5 @@
-# Plain HTTP for now: the site is reachable only from the home network and Tailscale (whose
-# traffic is encrypted). HTTPS comes with a domain (roadmap, Stage 3C).
+# Plain HTTP for now: the site is reachable only through Tailscale, whose traffic is
+# encrypted. HTTPS comes with a domain (roadmap, Stage 3C).
 {
 	admin off
 	auto_https off
