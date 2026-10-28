@@ -97,19 +97,21 @@ python -m backtester serve --port 9000
 ```
 
 Open `http://127.0.0.1:8000` for the web app (Polish): describe a strategy, check the
-read-back and the settings, run it, and see the chart, the metrics, the trades and the run
-history. Open `http://127.0.0.1:8000/docs` for an interactive page that lists every endpoint
+read-back and the settings, and see the chart, the metrics, the trades and the run history.
+A complete translation is computed at once and stored as **unapproved** until you approve
+it after reading the read-back. Open `http://127.0.0.1:8000/docs` for an interactive page that lists every endpoint
 and can send requests. Run history is stored in `data/runs.sqlite3`; `/api/parse` fills the settings
 a text leaves out from `examples/settings/base.json` and lists every field it filled.
 
 | Endpoint | Input | Output |
 |---|---|---|
 | `GET /api/health` | | status, engine version |
-| `POST /api/parse` | `{"text": ...}` | draft strategy, filled / missing fields, assumptions, unsupported parts, Polish read-back |
+| `POST /api/parse` | `{"text": ...}` | draft strategy, filled / missing fields, assumptions, unsupported parts, Polish read-back, and `run`: the unapproved run of a complete translation |
 | `POST /api/describe` | `{"strategy": {...}}` | Polish read-back |
 | `POST /api/backtest` | `{"strategy": {...}, "input_text": ...}` | run id, metrics, trades, candles, equity, indicator series, buy / sell markers |
 | `GET /api/runs?limit=&offset=` | | past runs, newest first |
 | `GET /api/runs/{id}` | | one run with its full result |
+| `POST /api/runs/{id}/approve` | | marks the run approved (no new computation) |
 
 Errors are `{"errors": [...]}`: 422 for an invalid request or strategy, a Stage 4 feature or a
 data problem; 404 for an unknown run; 502 when Binance or DeepSeek fails. Times are UNIX

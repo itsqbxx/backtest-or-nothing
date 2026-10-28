@@ -175,6 +175,17 @@ The plan as written before implementation:
 
 Result: the MVP is online.
 
+## After the MVP: translations run at once (done)
+
+Decided with the user on 2026-10-28: every complete translation should land in the history
+already computed. `/api/parse` runs a complete, fully supported translation at once and
+stores it **unapproved**; the strategy screen shows the result under the read-back, and
+"Zatwierdź" marks that run approved (`POST /api/runs/{id}/approve`) without computing it
+again. A changed strategy is run as a new, approved run. Unapproved runs carry a badge in
+the history and, on the result screen, the read-back with the approve button; they cannot
+be re-run before approval. Run history schema version 2 (column `approved`; runs stored
+before it count as approved, since each was started with the approve button).
+
 ## Stage 3D: public launch
 
 Planned after the private MVP; the portal will become public.

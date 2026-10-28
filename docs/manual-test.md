@@ -12,6 +12,14 @@ Tick each item; anything that does not match is a bug.
       press **Przetłumacz**. The button shows that it is busy; the read-back appears.
 - [ ] Fields the text did not mention carry the **sprawdź** badge; the timeframe, dates,
       costs, sizing and capital come from the server settings.
+- [ ] Under the read-back, the **Wynik niezatwierdzony** card shows the metrics at once
+      (+364,17 % for this text) and the history has one run with the **niezatwierdzone** badge.
+- [ ] Without changes the bottom button says **Zatwierdź**; it opens the result, now approved,
+      and the history still has one run. After changing a field it says **Zatwierdź i
+      uruchom** and the card warns that the result is for the earlier version; changing the
+      field back restores **Zatwierdź**.
+- [ ] Opening an unapproved run from the history shows the yellow notice with the read-back
+      and **Zatwierdź**, and no **Uruchom ponownie** until it is approved.
 - [ ] Change a field (e.g. the start date): its badge disappears and the read-back updates.
 - [ ] Set the start after the end: a Polish error appears under the field and **Zatwierdź i
       uruchom** is blocked.
