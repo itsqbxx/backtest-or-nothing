@@ -6,7 +6,7 @@ const app = document.getElementById("app");
 const routes = [
   { pattern: /^#\/strategia$/, view: "strategia", render: renderStrategy },
   { pattern: /^#\/wynik\/(\d+)$/, view: "historia", render: renderResult },
-  { pattern: /^#\/historia$/, view: "historia", render: renderHistory },
+  { pattern: /^#\/historia(?:\/(\d+))?$/, view: "historia", render: renderHistory },
 ];
 
 function route() {
@@ -84,6 +84,7 @@ const FIELDS = [
 // Kept while the user moves between screens.
 const strategy = {
   text: "",
+  textIsSource: false,  // the rules came from this text (not from a hand-edited JSON)
   draft: null,        // the strategy JSON being edited
   fromSettings: new Set(),  // fields filled from the server settings and not edited since
   assumptions: [],
@@ -114,7 +115,8 @@ function setPath(object, path, value) {
 // Opens a strategy (e.g. from the history) in the editor.
 function openStrategy(json, text = "") {
   Object.assign(strategy, {
-    text, draft: structuredClone(json), fromSettings: new Set(), assumptions: [],
+    text, textIsSource: Boolean(text), draft: structuredClone(json), fromSettings: new Set(),
+    assumptions: [],
     unsupported: [], description: null, errors: [], runErrors: [],
   });
   window.location.hash = "#/strategia";
@@ -131,6 +133,7 @@ async function translateText() {
     Object.assign(strategy, { draft: null, description: null, errors: data.errors || [] });
   } else {
     Object.assign(strategy, {
+      textIsSource: true,
       draft: data.draft,
       // "costs" filled as a whole marks both of its fields; editing one clears only that one.
       fromSettings: new Set(FIELDS.map((field) => field.path).filter((path) =>
@@ -173,7 +176,7 @@ async function runBacktest() {
   renderStrategyView();
   const { ok, data } = await api("POST", "/api/backtest", {
     strategy: strategy.draft,
-    input_text: strategy.text || null,
+    input_text: strategy.textIsSource ? strategy.text : null,
   });
   strategy.busy = null;
   if (ok) {
@@ -304,6 +307,8 @@ function jsonCard() {
             const json = JSON.parse(editor.value);
             if (typeof json !== "object" || json === null || Array.isArray(json)) throw new Error();
             openStrategy(json, strategy.text);
+            // The rules now come from the JSON, so the text no longer describes this strategy.
+            strategy.textIsSource = false;
           } catch {
             error.textContent = "To nie jest poprawny obiekt JSON.";
           }
@@ -359,9 +364,13 @@ async function renderResult(runId) {
     `${s.asset} · ${s.timeframe} · ${s.start} – ${s.end} · uruchomiono `,
     new Date(run.created_at).toLocaleString("pl-PL")));
   if (run.input_text) app.append(el("p", { class: "muted small" }, `Opis: „${run.input_text}”`));
-  const actions = el("div", { class: "actions" },
-    el("button", { class: "secondary", onclick: () => openStrategy(run.strategy, run.input_text || "") },
-      "Otwórz w edytorze"));
+  const rerunErrors = el("div");
+  const actions = el("div", {},
+    rerunErrors,
+    el("div", { class: "actions" },
+      el("button", { onclick: (event) => rerun(run, event.target, rerunErrors) }, "Uruchom ponownie"),
+      el("button", { class: "secondary", onclick: () => openStrategy(run.strategy, run.input_text || "") },
+        "Otwórz w edytorze")));
   if (run.status !== "ok") {
     app.append(notice("error", "Ten backtest się nie udał:", [run.error]), actions);
     return;
@@ -493,8 +502,89 @@ function tradesTable(trades) {
         el("tbody", {}, rows))));
 }
 
-function renderHistory() {
-  app.append(el("h1", {}, "Historia"), el("p", { class: "muted" }, "Wkrótce."));
+// Runs the stored strategy again as a new run (same JSON; data or engine may have changed).
+async function rerun(run, button, errorBox) {
+  button.disabled = true;
+  button.textContent = "Liczę…";
+  const { ok, data } = await api("POST", "/api/backtest", {
+    strategy: run.strategy,
+    input_text: run.input_text,
+  });
+  if (ok) {
+    window.location.hash = `#/wynik/${data.run_id}`;
+    return;
+  }
+  button.disabled = false;
+  button.textContent = "Uruchom ponownie";
+  errorBox.replaceChildren(notice("error", "Nie udało się uruchomić ponownie:", data.errors));
+}
+
+// ---------------------------------------------------------------- history screen
+
+const HISTORY_PAGE = 20;
+
+async function renderHistory(pageParam) {
+  const page = Math.max(1, Number(pageParam || 1));
+  const hash = window.location.hash;
+  app.append(el("h1", {}, "Historia"), el("p", { class: "loading" }, "Wczytuję historię…"));
+  const { ok, data } = await api(
+    "GET", `/api/runs?limit=${HISTORY_PAGE}&offset=${(page - 1) * HISTORY_PAGE}`);
+  if (window.location.hash !== hash) return;  // the user moved on meanwhile
+  app.replaceChildren(el("h1", {}, "Historia"));
+  if (!ok) {
+    app.append(notice("error", "Nie udało się wczytać historii:", data.errors));
+    return;
+  }
+  if (data.total === 0) {
+    app.append(el("section", { class: "card" },
+      el("p", {}, "Nie ma jeszcze żadnych uruchomień."),
+      el("a", { href: "#/strategia" }, "Opisz pierwszą strategię →")));
+    return;
+  }
+  const pages = Math.ceil(data.total / HISTORY_PAGE);
+  if (data.runs.length === 0) {
+    window.location.hash = `#/historia/${pages}`;  // e.g. an old link past the last page
+    return;
+  }
+  const first = (page - 1) * HISTORY_PAGE + 1;
+  app.append(el("section", { class: "card" },
+    el("div", { class: "table-wrap" },
+      el("table", {},
+        el("thead", {}, el("tr", {},
+          [["#"], ["Uruchomiono"], ["Symbol"], ["Okres"], ["Zwrot", "num"], ["Transakcje", "num"],
+            ["Status"]].map(([h, className]) => el("th", { class: className }, h)))),
+        el("tbody", {}, data.runs.map(historyRow)))),
+    el("div", { class: "actions pager" },
+      el("button", {
+        class: "secondary", disabled: page <= 1,
+        onclick: () => { window.location.hash = `#/historia/${page - 1}`; },
+      }, "← Nowsze"),
+      el("span", { class: "muted small" },
+        `${first}–${first + data.runs.length - 1} z ${data.total}`),
+      el("button", {
+        class: "secondary", disabled: page >= pages,
+        onclick: () => { window.location.hash = `#/historia/${page + 1}`; },
+      }, "Starsze →"))));
+}
+
+function historyRow(run) {
+  const s = run.strategy;
+  const metrics = run.summary;
+  return el("tr", {
+    class: "clickable",
+    title: run.status === "ok" ? "Pokaż wynik" : run.error,
+    onclick: () => { window.location.hash = `#/wynik/${run.id}`; },
+  },
+    el("td", {}, String(run.id)),
+    el("td", {}, new Date(run.created_at).toLocaleString("pl-PL")),
+    el("td", {}, s.asset ?? "?"),
+    el("td", {}, `${s.start} – ${s.end}`),
+    el("td", { class: `num ${metrics ? signClass(metrics.total_return_pct) : ""}` },
+      metrics ? pct(metrics.total_return_pct) : "–"),
+    el("td", { class: "num" }, metrics ? String(metrics.num_trades) : "–"),
+    el("td", {}, run.status === "ok"
+      ? el("span", { class: "muted" }, "OK")
+      : el("span", { class: "badge missing" }, "błąd")));
 }
 
 window.addEventListener("hashchange", route);
