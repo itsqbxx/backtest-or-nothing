@@ -193,7 +193,12 @@ use its USDT pair ("SOLUSDT") and say so in "assumptions".
 - "start" and "end" only from calendar dates written in the text, as "YYYY-MM-DD". A relative \
 period (e.g. "the last 3 years") goes to "unsupported".
 - "stop_loss_pct" and "take_profit_pct": include a number when the text gives one, null when \
-the text says there is none, and leave them out otherwise.
+the text says there is none, and leave them out otherwise. They are percent distances from \
+the entry price; a trailing stop, or a stop given as a price or an indicator, goes to \
+"unsupported".
+- "sizing": "equity_pct" when the text says how much of the capital goes into a position \
+(e.g. "invest 50% of the capital"); "risk_pct" when it says how much of the capital a \
+stop-out may lose (e.g. "risk 1% of the capital per trade").
 
 "assumptions": every interpretation you made that the text does not state literally, as short \
 sentences in the language of the text.

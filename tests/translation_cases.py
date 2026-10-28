@@ -67,6 +67,25 @@ def _check_full_english(result: Translation) -> None:
     assert strategy.initial_capital == 10000
 
 
+def _check_stops_and_risk(result: Translation) -> None:
+    draft = result.draft
+    assert draft["asset"] == "BTCUSDT"
+    assert draft["timeframe"] == "4h"
+    ema = {"ind": "ema", "period": 50}
+    assert draft["entry"] == [{"left": {"ind": "close"}, "op": "crosses_above", "right": ema}]
+    assert draft["exit"] == []
+    assert (draft["stop_loss_pct"], draft["take_profit_pct"]) == (3, 9)
+    assert draft["sizing"] == {"type": "risk_pct", "value": 1}
+    assert result.unsupported == ()
+
+
+def _check_trailing_stop_and_weekly(result: Translation) -> None:
+    assert len(result.unsupported) >= 2, "a weekly interval and a trailing stop are unsupported"
+    # Neither may be approximated by a supported value.
+    assert "timeframe" in result.missing
+    assert result.draft.get("stop_loss_pct") is None
+
+
 CASES = [
     Case(
         "sol_sma_pl",
@@ -91,5 +110,17 @@ CASES = [
         "RSI 14 crosses above 30, sell when RSI 14 crosses above 70. Use 50% of equity, no stop "
         "loss, no take profit, fee 0.1%, slippage 0.05%, starting capital 10000.",
         _check_full_english,
+    ),
+    Case(
+        "stops_risk_pl",
+        "Kupuj BTC na świecach 4-godzinnych, gdy cena zamknięcia przetnie od dołu EMA 50. "
+        "Stop loss 3%, take profit 9%, ryzykuj 1% kapitału na transakcję.",
+        _check_stops_and_risk,
+    ),
+    Case(
+        "trailing_weekly_pl",
+        "Kupuj ETH na świecach tygodniowych, gdy RSI 14 spadnie poniżej 30, sprzedawaj, gdy "
+        "wzrośnie powyżej 70. Użyj trailing stopa 5%.",
+        _check_trailing_stop_and_weekly,
     ),
 ]

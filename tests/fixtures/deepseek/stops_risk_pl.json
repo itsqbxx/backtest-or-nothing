@@ -1,0 +1,28 @@
+{
+  "id": "22316879-2277-43ea-95a0-50270dd3a992",
+  "object": "chat.completion",
+  "created": 1793209060,
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"strategy\": {\"asset\": \"BTCUSDT\", \"timeframe\": \"4h\", \"direction\": \"long\", \"entry\": [{\"left\": {\"ind\": \"close\"}, \"op\": \"crosses_above\", \"right\": {\"ind\": \"ema\", \"period\": 50}}], \"exit\": [], \"sizing\": {\"type\": \"risk_pct\", \"value\": 1}, \"stop_loss_pct\": 3, \"take_profit_pct\": 9}, \"assumptions\": [\"BTC odczytano jako parę BTCUSDT.\", \"Kierunek long wynika ze słowa \\\"kupuj\\\".\"], \"unsupported\": []}"
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1766,
+    "completion_tokens": 145,
+    "total_tokens": 1911,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "prompt_cache_hit_tokens": 0,
+    "prompt_cache_miss_tokens": 1766
+  },
+  "system_fingerprint": "bc19ba97cbe016479903222bb1578db6"
+}

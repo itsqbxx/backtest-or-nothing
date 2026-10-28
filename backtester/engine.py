@@ -42,6 +42,8 @@ class Trade:
     # The exit candle reached both the stop loss and the take profit, and its open did not
     # show which came first: rule 19 assumed the stop. Lower-timeframe candles could tell.
     both_levels_hit: bool = False
+    stop_price: float | None = None  # stop loss level of this trade, if the strategy has one
+    take_profit_price: float | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,8 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
                 return_pct=pnl / spent * 100.0,
                 exit_reason=reason,
                 both_levels_hit=both_levels_hit,
+                stop_price=position.stop_price,
+                take_profit_price=position.take_profit_price,
             )
         )
         position = None

@@ -47,6 +47,11 @@ Tick each item; anything that does not match is a bug.
 - [ ] With a 5 % stop loss and a 10 % take profit the trade table shows "stop loss" and
       "take profit" exits; a trade whose candle reached both carries the
       **stop i TP w 1 świecy** badge and the yellow notice above the metrics counts them.
+- [ ] The chart shows each trade's stop loss (red) and take profit (green) as dashed horizontal
+      lines from its entry to its exit, never joined across trades; the legend names them.
+- [ ] Sizing **% ryzyka** with value 2 and stop loss 1: the read-back shows "ryzyko 2% przy
+      stopie 1% to pozycja 200% kapitału; powyżej 100% potrzebna jest dźwignia…" and the run
+      is blocked. With stop loss 5 it reads "(pozycja 40% kapitału przy stopie 5%)".
 - [ ] Interval 15m on a 3-year window: the read-back shows the Polish limit error (105216
       candles, limit 50000) and the run button is blocked.
 

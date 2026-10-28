@@ -304,6 +304,7 @@ def test_stop_loss_and_take_profit_fills(bar, reason, price, both):
     assert (trade.exit_time, trade.exit_reason) == (day(2), reason)
     assert trade.exit_price == pytest.approx(price)
     assert trade.both_levels_hit is both
+    assert (trade.stop_price, trade.take_profit_price) == (pytest.approx(104.5), pytest.approx(121))
     assert result.final_equity == pytest.approx(UNITS * price)
     # The equity on the exit candle is the cash after the exit, not the value at the close.
     assert result.equity.iloc[2] == pytest.approx(UNITS * price)

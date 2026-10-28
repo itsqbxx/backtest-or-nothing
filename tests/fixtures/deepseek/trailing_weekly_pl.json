@@ -1,0 +1,28 @@
+{
+  "id": "6c3a1352-ced1-4457-a379-df200ff2d403",
+  "object": "chat.completion",
+  "created": 1793209062,
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"strategy\": {\"asset\": \"ETHUSDT\", \"direction\": \"long\", \"entry\": [{\"left\": {\"ind\": \"rsi\", \"period\": 14}, \"op\": \"below\", \"right\": {\"value\": 30}}], \"exit\": [{\"left\": {\"ind\": \"rsi\", \"period\": 14}, \"op\": \"above\", \"right\": {\"value\": 70}}]}, \"assumptions\": [\"ETH odczytano jako parę ETHUSDT.\", \"Kupno i sprzedaż oznaczają pozycję długą.\"], \"unsupported\": [\"świece tygodniowe (interwał 1w nie jest obsługiwany)\", \"trailing stop 5%\"]}"
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1759,
+    "completion_tokens": 161,
+    "total_tokens": 1920,
+    "prompt_tokens_details": {
+      "cached_tokens": 1536
+    },
+    "prompt_cache_hit_tokens": 1536,
+    "prompt_cache_miss_tokens": 223
+  },
+  "system_fingerprint": "bc19ba97cbe016479903222bb1578db6"
+}

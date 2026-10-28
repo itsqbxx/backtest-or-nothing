@@ -594,6 +594,10 @@ function chartLegend(result) {
         label.toUpperCase())),
     el("span", {}, el("b", { class: "up" }, "▲"), " kupno"),
     el("span", {}, el("b", { class: "down" }, "▼"), " sprzedaż"),
+    result.trades.some((trade) => trade.stop_price != null)
+      ? el("span", {}, el("b", { class: "down" }, "- -"), " stop loss") : null,
+    result.trades.some((trade) => trade.take_profit_price != null)
+      ? el("span", {}, el("b", { class: "up" }, "- -"), " take profit") : null,
     el("span", { class: "muted" }, "dolny panel: kapitał"));
 }
 
@@ -630,6 +634,8 @@ function drawChart(container, result, timeframe) {
     });
     line.setData(points);
   });
+
+  drawLevels(chart, LC, result, color);
 
   LC.createSeriesMarkers(candles, result.markers.map((marker) => {
     const buy = marker.side === "buy";
@@ -670,6 +676,27 @@ function bothLevelsNotice(trades) {
     el("strong", {}, `Stop loss i take profit w jednej świecy: ${count}. `),
     "W tych transakcjach przyjęto stop loss, bo ze świecy nie widać, który poziom padł pierwszy. "
       + "Rzeczywisty wynik może być lepszy; są oznaczone w tabeli transakcji.");
+}
+
+// Stop loss and take profit of each trade as a dashed line from its entry to its exit. A
+// point's color applies to the segment that starts at it (whitespace does not break a line in
+// lightweight-charts 5), so the exit point is transparent: no line joins two trades.
+function drawLevels(chart, LC, result, color) {
+  for (const [key, cssColor] of [["stop_price", "--down"], ["take_profit_price", "--up"]]) {
+    const points = [];
+    for (const trade of result.trades) {
+      if (trade[key] == null) continue;
+      // The engine never enters on an exit candle (one action per candle), so times increase.
+      points.push({ time: trade.entry_time, value: trade[key] },
+        { time: trade.exit_time, value: trade[key], color: "transparent" });
+    }
+    if (points.length === 0) continue;
+    const line = chart.addSeries(LC.LineSeries, {
+      color: color(cssColor), lineWidth: 1, lineStyle: LC.LineStyle.Dashed,
+      priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+    });
+    line.setData(points);
+  }
 }
 
 function tradesTable(trades, timeframe) {

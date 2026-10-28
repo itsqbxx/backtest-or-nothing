@@ -301,6 +301,8 @@ def result_payload(
             "return_pct": trade.return_pct,
             "exit_reason": trade.exit_reason,
             "both_levels_hit": trade.both_levels_hit,
+            "stop_price": trade.stop_price,
+            "take_profit_price": trade.take_profit_price,
         }
         for trade in result.trades
     ]
