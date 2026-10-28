@@ -59,7 +59,8 @@ def test_btc_example():
         "BTCUSDT, świece dzienne, od 24.10.2023 do 23.10.2026, tylko pozycje długie.\n"
         "Wejście: gdy zacznie być spełnione: cena zamknięcia powyżej EMA(50).\n"
         "Wyjście: tylko przez stop loss 5%.\n"
-        "Wielkość pozycji: ryzyko 1% kapitału na transakcję. Kapitał początkowy: 100 000.\n"
+        "Wielkość pozycji: ryzyko 1% kapitału na transakcję (pozycja 20% kapitału przy stopie "
+        "5%). Kapitał początkowy: 100 000.\n"
         "Koszty: prowizja 0,05% + poślizg 0,02% od każdej transakcji.\n"
         "Stop loss: 5% poniżej ceny wejścia. Take profit: brak."
     )

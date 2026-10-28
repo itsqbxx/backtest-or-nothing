@@ -41,11 +41,10 @@
     {
       "id": "btc_ema50_stop5",
       "strategy_file": "examples/btc_ema50_stop5.json",
-      "skip_reason": "Stage 4: stop loss and risk_pct sizing are not implemented yet",
       "expected": {
-        "total_return_pct": {"value": 17.57, "abs_tol": null},
+        "total_return_pct": {"value": 17.57, "abs_tol": 0.1},
         "num_trades": {"value": 2, "abs_tol": 0},
-        "max_drawdown_pct": {"value": -22.62, "abs_tol": null}
+        "max_drawdown_pct": {"value": -22.62, "abs_tol": 0.1}
       },
       "hints": []
     }

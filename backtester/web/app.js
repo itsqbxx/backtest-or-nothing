@@ -82,6 +82,8 @@ const POLISH = [
   [/exit must contain at least one condition unless stop_loss_pct is set/g,
     "wyjście musi mieć co najmniej jeden warunek, chyba że ustawiono stop loss"],
   [/sizing type 'risk_pct' requires stop_loss_pct/g, "wielkość pozycji '% ryzyka' wymaga stop lossa"],
+  [/risk_pct ([\d.]+) with stop_loss_pct ([\d.]+) means a position of ([\d.]+)% of equity; above ([\d.]+)% needs leverage, which is not supported/g,
+    "ryzyko $1% przy stopie $2% to pozycja $3% kapitału; powyżej $4% potrzebna jest dźwignia, która nie jest obsługiwana"],
   [/(stop_loss_pct|take_profit_pct|sizing type '\w+') is a Stage 4 feature and is not supported yet/g,
     "$1: ta funkcja pojawi się w Etapie 4 i nie jest jeszcze obsługiwana"],
   [/the window has (\d+) days; the limit is (\d+) days/g, "okres ma $1 dni; limit to $2 dni"],
@@ -127,7 +129,7 @@ const FIELDS = [
   { path: "direction", label: "Kierunek", type: "select", options: [["long", "tylko długie (long)"]] },
   {
     path: "sizing.type", label: "Wielkość pozycji: typ", type: "select",
-    options: [["equity_pct", "% kapitału"], ["risk_pct", "% ryzyka (Etap 4)"]],
+    options: [["equity_pct", "% kapitału"], ["risk_pct", "% ryzyka (wymaga stop lossa)"]],
   },
   { path: "sizing.value", label: "Wielkość pozycji (%)", type: "number" },
   { path: "initial_capital", label: "Kapitał początkowy", type: "number" },

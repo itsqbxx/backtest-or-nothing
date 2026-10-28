@@ -38,6 +38,9 @@ CANDLES_PER_DAY = {
     "1d": 1,
 }
 TIMEFRAMES = tuple(CANDLES_PER_DAY)
+# Largest position as a percent of equity. Above 100 % a position needs leverage, which is
+# not modelled yet (roadmap); raising this limit needs leverage in the engine first.
+MAX_POSITION_PCT = 100.0
 # Most candles one backtest window may hold: every run stores its candles for the chart.
 MAX_WINDOW_CANDLES = 50_000
 DIRECTIONS = ("long",)
@@ -205,9 +208,23 @@ class Strategy(_Model):
             problems.append("exit must contain at least one condition unless stop_loss_pct is set")
         if self.sizing.type == "risk_pct" and self.stop_loss_pct is None:
             problems.append("sizing type 'risk_pct' requires stop_loss_pct")
+        elif self.sizing.type == "risk_pct":
+            position_pct = self.sizing.value / self.stop_loss_pct * 100
+            if position_pct > MAX_POSITION_PCT:
+                problems.append(
+                    f"risk_pct {_num(self.sizing.value)} with stop_loss_pct "
+                    f"{_num(self.stop_loss_pct)} means a position of {_num(position_pct)}% of "
+                    f"equity; above {_num(MAX_POSITION_PCT)}% needs leverage, which is not "
+                    "supported"
+                )
         if problems:
             raise ValueError("; ".join(problems))
         return self
+
+
+def _num(value: float) -> str:
+    """A number without a trailing '.0' (5, 2.5), for messages."""
+    return f"{value:g}"
 
 
 def parse_strategy(data: str | bytes | dict[str, Any]) -> Strategy:

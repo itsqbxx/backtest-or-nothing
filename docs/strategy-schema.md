@@ -55,7 +55,7 @@ The window contains every candle whose open time falls on a day from `start` thr
 ### Sizing
 
 - `equity_pct`: the position is worth `value` % of current equity.
-- `risk_pct` (Stage 4): position value = equity × `value` / `stop_loss_pct`, so a stop-out loses
+- `risk_pct`: position value = equity × `value` / `stop_loss_pct`, so a stop-out loses
   about `value` % of equity. Requires `stop_loss_pct`.
 
 ## Conditions
@@ -123,7 +123,8 @@ From the specification:
 - `start` < `end`.
 - `entry` is non-empty.
 - `exit` is non-empty, unless `stop_loss_pct` is set.
-- `sizing.type == "risk_pct"` requires `stop_loss_pct`.
+- `sizing.type == "risk_pct"` requires `stop_loss_pct`, and `value / stop_loss_pct` may be
+  at most 1: a larger position needs leverage, which is not supported yet.
 
 Additional checks:
 
@@ -142,5 +143,5 @@ Additional checks:
   `sma`/`ema`/`rsi` require `period`; explicit `null` is rejected.
 - JSON text with duplicate keys is rejected.
 
-A valid strategy can still be refused by the engine: `risk_pct` sizing is rejected until
-Stage 4 step 3.
+A valid strategy can still be refused when its data cannot be loaded (e.g. the window ends
+on a candle that is not closed yet).

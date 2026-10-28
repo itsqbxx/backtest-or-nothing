@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from backtester.engine import ENGINE_VERSION, WARMUP_BARS, run_backtest
-from backtester.schema import parse_strategy
+from backtester.schema import StrategyValidationError, parse_strategy
 
 START = pd.Timestamp("2024-01-01", tz="UTC")
 
@@ -229,12 +229,39 @@ def test_rejects_candles_that_do_not_cover_the_window():
         run_backtest(strategy, candles.iloc[:-1])
 
 
-def test_risk_pct_sizing_is_rejected_not_ignored():
+def test_risk_pct_sizing_invests_risk_over_stop_of_the_equity():
+    # risk 1 % with a 5 % stop: 20 % of the equity; a stop-out loses 1 % of the equity.
     strategy, candles = setup(
-        [50, 110], ABOVE_100, BELOW_90, stop_loss_pct=5, sizing={"type": "risk_pct", "value": 1}
+        [50, 110, 108, 108], ABOVE_100, BELOW_90, stop_loss_pct=5,
+        sizing={"type": "risk_pct", "value": 1},
     )
-    with pytest.raises(NotImplementedError, match="Stage 4"):
-        run_backtest(strategy, candles)
+    result = run_backtest(strategy, with_bars(candles, {2: (110, 111, 100)}))
+
+    (trade,) = result.trades
+    assert trade.units * trade.entry_price == pytest.approx(20000)
+    assert trade.pnl == pytest.approx(-1000)
+    assert result.final_equity == pytest.approx(99000)
+
+
+def test_risk_pct_sizing_uses_the_equity_at_entry():
+    # The first trade loses 1 000 (stop); the second entry sizes 20 % of the 99 000 left.
+    strategy, candles = setup(
+        [50, 110, 108, 50, 110, 110], ABOVE_100, BELOW_90, stop_loss_pct=5,
+        sizing={"type": "risk_pct", "value": 1},
+    )
+    result = run_backtest(strategy, with_bars(candles, {2: (110, 111, 100)}))
+
+    first, second = result.trades
+    assert second.units * second.entry_price == pytest.approx(0.2 * 99000)
+
+
+def test_risk_pct_needs_no_leverage():
+    with pytest.raises(StrategyValidationError, match="position of 200% of equity"):
+        setup([50, 110], ABOVE_100, BELOW_90, stop_loss_pct=1,
+              sizing={"type": "risk_pct", "value": 2})
+    strategy, _ = setup([50, 110], ABOVE_100, BELOW_90, stop_loss_pct=1,
+                        sizing={"type": "risk_pct", "value": 1})
+    assert strategy.sizing.value == 1  # exactly 100 % is allowed
 
 
 # Stop loss and take profit (docs/engine-rules.md, rules 18-20 and decision 12). In these

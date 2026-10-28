@@ -202,8 +202,12 @@ Planned after the private MVP; the portal will become public.
 ## Stage 4: risk management and more markets
 
 - Engine: stop loss and take profit (checked on candle low / high, stop first when both hit,
-  open price on gaps), `risk_pct` sizing. Decide the BTC reference tolerances first, then
-  enable the BTC reference test.
+  open price on gaps), `risk_pct` sizing (done 2026-10-28). The BTC reference test is enabled
+  with ±0.1 tolerances; it matches TextToQuant within 0.011 pp.
+- Leverage (later, asked by the user on 2026-10-28): today a position above 100 % of the
+  equity (e.g. `risk_pct` 2 with a 1 % stop) is a validation error. Allowing it needs a
+  borrowing model (interest or funding, liquidation) in the engine first; then raise
+  `MAX_POSITION_PCT` or make it a strategy field.
 - Timeframes from 15m to 1d (done 2026-10-28): at most 50 000 candles per window; Binance
   data gaps are allowed and reported with every result (engine decision 13).
 - Trades whose exit candle reached both the stop loss and the take profit are flagged

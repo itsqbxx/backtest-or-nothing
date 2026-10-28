@@ -7,8 +7,8 @@ Any change to a rule changes results, so it needs an explicit decision and an up
 ## Scope (Stage 1)
 
 - Long only, at most one open position.
-- `risk_pct` sizing arrives in Stage 4 step 3. Until then the engine rejects strategies that
-  use it (`NotImplementedError`) instead of ignoring it.
+- Stop loss, take profit and `risk_pct` sizing: Stage 4 rules below. A position may not
+  exceed the equity (`MAX_POSITION_PCT` = 100 in `schema.py`): leverage is not modelled yet.
 
 ## Execution
 
@@ -132,3 +132,22 @@ SOL SMA15/SMA30 (`examples/sol_sma15_sma30.json`):
 - The 0.02 pp drawdown gap is not explained yet; the cost variant does not change the drawdown.
 - Entering on state instead of on state change gives +1398 % with 16 trades, which confirms the
   hint in the golden file.
+
+BTC EMA(50) with a 5 % stop and `risk_pct` 1 (`examples/btc_ema50_stop5.json`); tolerances
+decided with the user on 2026-10-28, tight on purpose so that any engine change shows:
+
+| Metric | Engine | TextToQuant | Tolerance |
+|---|---|---|---|
+| total return | +17.563 % | +17.568 % | ±0.1 |
+| max drawdown | −22.609 % | −22.620 % | ±0.1 |
+| trades | 2 | 2 | exact |
+
+- Same trades: entry 2024-01-15, stop-out 2024-01-19; entry 2024-01-26, closed at the end.
+  TextToQuant risks 1 % of the equity at entry (position about 20 000 of 100 000), which is
+  rule 17.
+- The trade list of this run (TextToQuant execution model v5) shows a different cost model
+  from decision 4: slippage moves the fill price (entry × 1.0002, exit × 0.9998, the stop
+  fill too) and the fee is charged on the actual entry and exit values. With a 20 % position
+  this changes the result by a few dollars only. It contradicts the reading of the SOL
+  reference above, so the two references do not settle how TextToQuant charges costs;
+  decision 4 stays until the user decides otherwise.

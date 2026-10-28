@@ -87,7 +87,11 @@ def _sizing(strategy: Strategy) -> str:
     if sizing.type == "equity_pct":
         return f"Wielkość pozycji: {_pct(sizing.value)} kapitału."
     if sizing.type == "risk_pct":
-        return f"Wielkość pozycji: ryzyko {_pct(sizing.value)} kapitału na transakcję."
+        position = sizing.value / strategy.stop_loss_pct * 100
+        return (
+            f"Wielkość pozycji: ryzyko {_pct(sizing.value)} kapitału na transakcję "
+            f"(pozycja {_pct(position)} kapitału przy stopie {_pct(strategy.stop_loss_pct)})."
+        )
     raise ValueError(f"no Polish description for sizing type {sizing.type!r}")
 
 

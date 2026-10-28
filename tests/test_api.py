@@ -208,11 +208,12 @@ def test_complete_data_has_no_gaps(store):
     assert response.json()["data_gaps"] == []
 
 
-def test_stage_4_feature_is_refused(store):
-    strategy = {**STRATEGY, "stop_loss_pct": 5, "sizing": {"type": "risk_pct", "value": 1}}
+def test_position_above_the_equity_is_refused(store):
+    strategy = {**STRATEGY, "stop_loss_pct": 1, "sizing": {"type": "risk_pct", "value": 2}}
     response = client(store).post("/api/backtest", json={"strategy": strategy})
     assert response.status_code == 422
-    assert "Stage 4" in response.json()["errors"][0]
+    assert "needs leverage" in response.json()["errors"][0]
+    assert store.count() == 0  # invalid strategies are not stored
 
 
 def test_runs_are_listed_newest_first(store):

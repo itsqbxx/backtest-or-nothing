@@ -73,9 +73,8 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
     """Run ``strategy`` on ``candles``: warmup candles followed by the backtest window.
 
     Candles after the window end are ignored. Raises ValueError when the candles do not
-    cover the window or the warmup, and NotImplementedError for Stage 4 features.
+    cover the window or the warmup.
     """
-    _reject_unsupported(strategy)
     close = _close_series(candles)
     first, stop = _window_positions(close.index, strategy)
     uses_levels = strategy.stop_loss_pct is not None or strategy.take_profit_pct is not None
@@ -95,7 +94,7 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
     )
 
     cost_rate = (strategy.costs.fee_pct + strategy.costs.slippage_pct) / 100.0
-    allocation_rate = strategy.sizing.value / 100.0
+    allocation_rate = _allocation_rate(strategy)
     closes = close.to_numpy()
     times = close.index
     cash = float(strategy.initial_capital)
@@ -216,11 +215,18 @@ def _level_exit(
     return None
 
 
-def _reject_unsupported(strategy: Strategy) -> None:
-    if strategy.sizing.type != "equity_pct":
-        raise NotImplementedError(
-            f"sizing type {strategy.sizing.type!r} is a Stage 4 feature and is not supported yet"
-        )
+def _allocation_rate(strategy: Strategy) -> float:
+    """Share of the equity at entry that one entry allocates, costs included (decision 4).
+
+    ``risk_pct`` (rule 17): equity x risk_pct / stop_loss_pct, so a stop-out loses about
+    ``risk_pct`` percent of the equity.
+    """
+    sizing = strategy.sizing
+    if sizing.type == "equity_pct":
+        return sizing.value / 100.0
+    if sizing.type == "risk_pct":
+        return sizing.value / strategy.stop_loss_pct
+    raise ValueError(f"unknown sizing type {sizing.type!r}")
 
 
 def _close_series(candles: pd.DataFrame) -> pd.Series:

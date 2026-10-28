@@ -179,7 +179,7 @@ Stored in [tests/golden_results.json](tests/golden_results.json), checked by
 - SOL SMA15/SMA30 (`examples/sol_sma15_sma30.json`): return +364.16 % (±1.0), 15 trades, max
   drawdown −29.83 % (±0.5), buy & hold +240.90 % (±0.1). A return around +1400 % means entry is
   evaluated on state instead of on state change.
-- BTC (`examples/btc_ema50_stop5.json`, skipped until Stage 4): entry when close is above
+- BTC (`examples/btc_ema50_stop5.json`, enabled in Stage 4 with ±0.1 tolerances): entry when close is above
   EMA(50), no exit conditions, 5 % stop, `risk_pct` 1, same window: return +17.57 %, 2 trades,
   max drawdown −22.62 %.
 
