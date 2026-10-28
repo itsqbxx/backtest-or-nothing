@@ -161,6 +161,8 @@ pre.readback {
 }
 
 .badge.check { background: var(--warn-bg); color: var(--warn-text); }
+.badge.ok { background: var(--bg); color: var(--up); border: 1px solid var(--up); }
+.notice pre.readback { background: var(--surface); color: var(--text); }
 .badge.missing { background: var(--error-bg); color: var(--error-text); }
 
 .up { color: var(--up); }

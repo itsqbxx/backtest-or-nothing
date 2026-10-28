@@ -143,6 +143,9 @@ const strategy = {
   busy: null,         // "translate" | "run" while a request is running
   runErrors: [],
   jsonOpen: false,    // whether the JSON editor is expanded
+  // The run /api/parse made right after the translation (stored unapproved), or null.
+  // draftKey is the draft it was computed from, to tell whether the user changed anything.
+  autoRun: null,      // { run_id, status, metrics, errors, draftKey, approved }
 };
 let describeCounter = 0;
 
@@ -166,7 +169,7 @@ function openStrategy(json, text = "") {
   Object.assign(strategy, {
     text, textIsSource: Boolean(text), draft: structuredClone(json), fromSettings: new Set(),
     assumptions: [],
-    unsupported: [], description: null, errors: [], runErrors: [],
+    unsupported: [], description: null, errors: [], runErrors: [], autoRun: null,
   });
   window.location.hash = "#/strategia";
   refreshDescription();
@@ -179,7 +182,9 @@ async function translateText() {
   const { ok, data } = await api("POST", "/api/parse", { text: strategy.text });
   strategy.busy = null;
   if (!ok) {
-    Object.assign(strategy, { draft: null, description: null, errors: data.errors || [] });
+    Object.assign(strategy, {
+      draft: null, description: null, errors: data.errors || [], autoRun: null,
+    });
   } else {
     Object.assign(strategy, {
       textIsSource: true,
@@ -191,8 +196,32 @@ async function translateText() {
       unsupported: data.unsupported,
       description: data.description,
       errors: data.errors,
+      autoRun: data.run
+        ? { ...data.run, draftKey: JSON.stringify(data.draft), approved: false }
+        : null,
     });
   }
+  renderStrategyView();
+}
+
+// True while the draft is exactly the strategy the automatic run computed.
+function autoRunMatchesDraft() {
+  const run = strategy.autoRun;
+  return Boolean(run) && run.draftKey === JSON.stringify(strategy.draft);
+}
+
+async function approveAutoRun() {
+  strategy.busy = "run";
+  strategy.runErrors = [];
+  renderStrategyView();
+  const { ok, data } = await api("POST", `/api/runs/${strategy.autoRun.run_id}/approve`);
+  strategy.busy = null;
+  if (ok) {
+    strategy.autoRun.approved = true;
+    window.location.hash = `#/wynik/${data.run_id}`;
+    return;
+  }
+  strategy.runErrors = data.errors || [];
   renderStrategyView();
 }
 
@@ -245,7 +274,7 @@ function renderStrategyView() {
   // Keep the cursor where it was: re-rendering replaces the inputs.
   const focused = document.activeElement?.dataset?.path;
   const sections = strategy.draft
-    ? [understandingCard(), settingsCard(), jsonCard(), runCard()]
+    ? [understandingCard(), autoRunCard(), settingsCard(), jsonCard(), runCard()]
     : [notice("error", "Nie udało się przetłumaczyć:", strategy.errors), jsonCard()];
   app.replaceChildren(el("h1", {}, "Strategia"), textCard(), ...sections.filter(Boolean));
   if (focused) app.querySelector(`[data-path="${focused}"]`)?.focus();
@@ -279,6 +308,30 @@ function understandingCard() {
       ? el("pre", { class: "readback" }, strategy.description)
       : el("p", { class: "muted" }, "Uzupełnij ustawienia poniżej, żeby zobaczyć pełny opis."),
     notice("error", "Do poprawienia:", generalErrors()));
+}
+
+// The result of the automatic run, shown before the user approves the strategy.
+function autoRunCard() {
+  const run = strategy.autoRun;
+  if (!run) return null;
+  if (run.status !== "ok") {
+    return el("section", { class: "card" },
+      notice("error", "Policzenie tej strategii się nie udało (zapisane w historii):", run.errors));
+  }
+  return el("section", { class: "card" },
+    el("h2", {}, "Wynik ", run.approved
+      ? el("span", { class: "badge ok" }, "zatwierdzony")
+      : el("span", { class: "badge check" }, "niezatwierdzony")),
+    el("p", { class: "muted small" },
+      "Policzony od razu po tłumaczeniu i zapisany w historii jako niezatwierdzony. ",
+      "Przeczytaj opis powyżej: jeśli to Twoja strategia, zatwierdź ją."),
+    metricCards(run.metrics, JSON.parse(run.draftKey).initial_capital),
+    autoRunMatchesDraft()
+      ? null
+      : notice("warn", "Zmieniłeś strategię:", [
+        "ten wynik dotyczy wersji sprzed zmian i zostaje w historii jako niezatwierdzony; " +
+        "„Zatwierdź i uruchom” policzy nową wersję."]),
+    el("a", { href: `#/wynik/${run.run_id}` }, "Wykres i transakcje →"));
 }
 
 // Validation errors whose path is not a form field; the others are shown under the field.
@@ -368,11 +421,18 @@ function jsonCard() {
 function runCard() {
   const blocked = strategy.unsupported.length > 0 || !strategy.description;
   const busy = strategy.busy === "run";
+  // Unchanged since the automatic run: approving marks that run, nothing is computed again.
+  const approveOnly = autoRunMatchesDraft() && strategy.autoRun.status === "ok";
+  let label = approveOnly ? "Zatwierdź" : "Zatwierdź i uruchom";
+  if (busy) label = approveOnly ? "Zatwierdzam…" : "Liczę… (pobieranie danych może chwilę potrwać)";
   return el("section", { class: "card" },
-    notice("error", "Nie udało się uruchomić:", strategy.runErrors),
+    notice("error", approveOnly ? "Nie udało się zatwierdzić:" : "Nie udało się uruchomić:",
+      strategy.runErrors),
     el("div", { class: "actions" },
-      el("button", { disabled: blocked || busy || strategy.busy === "translate", onclick: runBacktest },
-        busy ? "Liczę… (pobieranie danych może chwilę potrwać)" : "Zatwierdź i uruchom"),
+      el("button", {
+        disabled: blocked || busy || strategy.busy === "translate",
+        onclick: approveOnly ? approveAutoRun : runBacktest,
+      }, label),
       blocked ? el("span", { class: "muted small" },
         "Najpierw popraw strategię: opis powyżej musi być kompletny.") : null));
 }
@@ -413,11 +473,16 @@ async function renderResult(runId) {
     `${s.asset} · ${s.timeframe} · ${s.start} – ${s.end} · uruchomiono `,
     new Date(run.created_at).toLocaleString("pl-PL")));
   if (run.input_text) app.append(el("p", { class: "muted small" }, `Opis: „${run.input_text}”`));
+  const unapproved = run.status === "ok" && !run.approved;
+  if (unapproved) app.append(await approvalNotice(run));
+  if (window.location.hash !== `#/wynik/${runId}`) return;
   const rerunErrors = el("div");
   const actions = el("div", {},
     rerunErrors,
     el("div", { class: "actions" },
-      el("button", { onclick: (event) => rerun(run, event.target, rerunErrors) }, "Uruchom ponownie"),
+      // An unapproved strategy is approved first; running it again would skip that check.
+      unapproved ? null
+        : el("button", { onclick: (event) => rerun(run, event.target, rerunErrors) }, "Uruchom ponownie"),
       el("button", { class: "secondary", onclick: () => openStrategy(run.strategy, run.input_text || "") },
         "Otwórz w edytorze")));
   if (run.status !== "ok") {
@@ -433,6 +498,34 @@ async function renderResult(runId) {
     actions,
   );
   currentChart = drawChart(chartBox, result);
+}
+
+// For a run stored right after a translation: the read-back to check, and the approve button.
+async function approvalNotice(run) {
+  const { ok, data } = await api("POST", "/api/describe", { strategy: run.strategy });
+  const errorBox = el("div");
+  const button = el("button", {
+    onclick: async () => {
+      button.disabled = true;
+      button.textContent = "Zatwierdzam…";
+      const answer = await api("POST", `/api/runs/${run.id}/approve`);
+      if (answer.ok) {
+        route();  // draw the screen again, now approved
+        return;
+      }
+      button.disabled = false;
+      button.textContent = "Zatwierdź";
+      errorBox.replaceChildren(notice("error", "Nie udało się zatwierdzić:", answer.data.errors));
+    },
+  }, "Zatwierdź");
+  return el("section", { class: "notice warn" },
+    el("strong", {}, "Niezatwierdzone. "),
+    "Ten wynik policzono od razu po tłumaczeniu. Model mógł źle zrozumieć opis: sprawdź, ",
+    "czy to Twoja strategia, i zatwierdź ją.",
+    ok ? el("pre", { class: "readback" }, data.description)
+      : notice("error", "Nie udało się wczytać opisu:", data.errors),
+    errorBox,
+    el("div", { class: "actions" }, button));
 }
 
 function metricCards(metrics, initialCapital) {
@@ -634,7 +727,10 @@ function historyRow(run) {
     el("td", { class: "num wide" }, metrics ? String(metrics.num_trades) : "–"),
     el("td", {}, run.status === "ok"
       ? el("span", { class: "muted" }, "OK")
-      : el("span", { class: "badge missing" }, "błąd")));
+      : el("span", { class: "badge missing" }, "błąd"),
+    run.approved ? null : [" ", el("span", {
+      class: "badge check", title: "Policzone od razu po tłumaczeniu, jeszcze niezatwierdzone",
+    }, "niezatwierdzone")]));
 }
 
 window.addEventListener("hashchange", route);
