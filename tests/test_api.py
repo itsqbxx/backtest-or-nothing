@@ -144,7 +144,7 @@ def test_backtest_returns_result_and_stores_the_run(store):
     assert run["strategy"] == STRATEGY
     assert run["data_sha256"] == body["data_sha256"]
     stored = {key: value for key, value in body.items()
-              if key not in ("run_id", "engine_version", "data_sha256")}
+              if key not in ("run_id", "approved", "engine_version", "data_sha256")}
     assert run["result"] == stored
 
 
@@ -242,7 +242,88 @@ def test_parse_reports_what_is_still_missing(store, tmp_path):
 
 def test_parse_passes_unsupported_parts_through(store):
     http = client(store, translate=fake_translate(unsupported=("MACD",)))
-    assert http.post("/api/parse", json={"text": "x"}).json()["unsupported"] == ["MACD"]
+    body = http.post("/api/parse", json={"text": "x"}).json()
+    assert body["unsupported"] == ["MACD"]
+    assert body["run"] is None  # the strategy would not be the one described
+    assert store.count() == 0
+
+
+@pytest.fixture
+def window_settings(tmp_path):
+    """The server settings with the synthetic candles' window (STRATEGY's dates)."""
+    settings = {key: STRATEGY[key] for key in (
+        "timeframe", "start", "end", "sizing", "stop_loss_pct", "take_profit_pct", "costs",
+        "initial_capital",
+    )}
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    return path
+
+
+def test_complete_translation_is_run_and_stored_unapproved(store, window_settings):
+    http = client(store, settings_path=window_settings)
+    body = http.post("/api/parse", json={"text": "Kupuj SOL..."}).json()
+
+    run = body["run"]
+    assert (run["status"], run["errors"]) == ("ok", [])
+    stored = http.get(f"/api/runs/{run['run_id']}").json()
+    assert stored["summary"] == run["metrics"]
+    assert stored["approved"] is False
+    assert stored["input_text"] == "Kupuj SOL..."
+    assert stored["strategy"] == body["draft"]
+    assert http.get("/api/runs").json()["runs"][0]["approved"] is False
+
+
+def test_approving_a_translated_run(store, window_settings):
+    http = client(store, settings_path=window_settings)
+    run_id = http.post("/api/parse", json={"text": "x"}).json()["run"]["run_id"]
+
+    response = http.post(f"/api/runs/{run_id}/approve")
+    assert response.json() == {"run_id": run_id, "approved": True}
+    assert http.get(f"/api/runs/{run_id}").json()["approved"] is True
+    assert store.count() == 1  # approving does not run it again
+
+
+def test_backtest_started_by_the_user_is_approved(store):
+    body = client(store).post("/api/backtest", json={"strategy": STRATEGY}).json()
+    assert body["approved"] is True
+    assert store.get(body["run_id"]).approved is True
+
+
+def test_translated_run_that_fails_is_stored_unapproved(store, window_settings):
+    loader = failing_loader(DataError("candle is not closed yet"))
+    http = client(store, settings_path=window_settings, load_candles=loader)
+    body = http.post("/api/parse", json={"text": "x"}).json()
+
+    assert body["description"] is not None  # the translation is still shown
+    run = body["run"]
+    assert (run["status"], run["metrics"]) == ("error", None)
+    assert "not closed yet" in run["errors"][0]
+    stored = store.get(run["run_id"])
+    assert (stored.status, stored.approved) == ("error", False)
+    response = http.post(f"/api/runs/{run['run_id']}/approve")
+    assert response.status_code == 409
+    assert "cannot be approved" in response.json()["errors"][0]
+
+
+def test_translation_with_missing_fields_is_not_run(store, tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"timeframe": "1d"}), encoding="utf-8")
+    body = client(store, settings_path=settings).post("/api/parse", json={"text": "x"}).json()
+    assert body["run"] is None
+    assert store.count() == 0
+
+
+def test_approving_an_unknown_run(store):
+    response = client(store).post("/api/runs/99/approve")
+    assert response.status_code == 404
+    assert response.json() == {"errors": ["run 99 not found"]}
+
+
+def test_failed_backtest_returns_its_run_id(store):
+    http = client(store, load_candles=failing_loader(DataError("candle is not closed yet")))
+    body = http.post("/api/backtest", json={"strategy": STRATEGY}).json()
+    assert store.get(body["run_id"]).status == "error"
 
 
 def test_parse_translation_error_is_502(store):

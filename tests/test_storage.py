@@ -20,6 +20,7 @@ NOW = datetime(2026, 10, 27, 12, 0, tzinfo=UTC)
 def ok_run(store: RunStore, **overrides) -> int:
     fields = dict(
         status="ok",
+        approved=True,
         engine_version="1.0.0",
         strategy=STRATEGY,
         input_text="Kupuj SOL, gdy SMA 15 jest powyżej SMA 30.",
@@ -39,7 +40,7 @@ def test_stores_and_reads_back_a_run(tmp_path):
     run = store.get(run_id)
     assert run.id == run_id
     assert run.created_at == NOW
-    assert (run.status, run.engine_version) == ("ok", "1.0.0")
+    assert (run.status, run.approved, run.engine_version) == ("ok", True, "1.0.0")
     assert run.input_text == "Kupuj SOL, gdy SMA 15 jest powyżej SMA 30."
     assert (run.strategy, run.summary, run.result) == (STRATEGY, SUMMARY, RESULT)
     assert run.data_sha256 == "ab" * 32
@@ -48,8 +49,8 @@ def test_stores_and_reads_back_a_run(tmp_path):
 
 def test_failed_run_has_an_error_and_no_result(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite3")
-    run_id = store.add(status="error", engine_version="1.0.0", strategy=STRATEGY,
-                       error="Binance unreachable", now=NOW)
+    run_id = store.add(status="error", approved=True, engine_version="1.0.0",
+                       strategy=STRATEGY, error="Binance unreachable", now=NOW)
     run = store.get(run_id)
     assert (run.status, run.error, run.result, run.summary) == (
         "error", "Binance unreachable", None, None
@@ -87,6 +88,7 @@ def test_unknown_run(tmp_path):
         ({"data_sha256": None}, "needs summary, result and data_sha256"),
         ({"status": "error"}, "needs an error message and no result"),
         ({"now": datetime(2026, 10, 27)}, "timezone-aware"),
+        ({"approved": 1}, "approved must be True or False"),
     ],
 )
 def test_invalid_runs_are_rejected(tmp_path, overrides, message):
@@ -109,13 +111,91 @@ def test_nan_in_a_result_is_rejected(tmp_path):
     assert store.count() == 0
 
 
-def test_database_with_another_schema_version_is_refused(tmp_path):
+def test_database_from_a_newer_program_is_refused(tmp_path):
     path = tmp_path / "runs.sqlite3"
     conn = sqlite3.connect(path)
     conn.execute("PRAGMA user_version = 99")
     conn.close()
-    with pytest.raises(StorageError, match="schema version 99, expected 1"):
+    with pytest.raises(StorageError, match="schema version 99 is newer than this program's 2"):
         RunStore(path)
+
+
+def test_unapproved_run_can_be_approved_once_or_twice(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite3")
+    run_id = ok_run(store, approved=False)
+    assert store.get(run_id).approved is False
+    assert store.list()[0].approved is False
+
+    assert store.approve(run_id) is True
+    assert store.get(run_id).approved is True
+    assert store.approve(run_id) is True  # harmless
+    assert store.approve(999) is False
+
+
+def test_failed_run_cannot_be_approved(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite3")
+    run_id = store.add(status="error", approved=False, engine_version="1.0.0",
+                       strategy=STRATEGY, error="Binance unreachable", now=NOW)
+    with pytest.raises(StorageError, match="failed and cannot be approved"):
+        store.approve(run_id)
+    assert store.get(run_id).approved is False
+
+
+# The table exactly as version 1 (Stage 3A) created it, with one run in it.
+V1_TABLE = """
+CREATE TABLE runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ok', 'error')),
+    engine_version TEXT NOT NULL,
+    input_text TEXT,
+    strategy_json TEXT NOT NULL,
+    summary_json TEXT,
+    result_json TEXT,
+    data_sha256 TEXT,
+    error TEXT
+)
+"""
+
+
+def test_version_1_database_is_migrated_and_old_runs_count_as_approved(tmp_path):
+    path = tmp_path / "runs.sqlite3"
+    conn = sqlite3.connect(path)
+    conn.execute(V1_TABLE)
+    conn.execute(
+        "INSERT INTO runs (created_at, status, engine_version, input_text, strategy_json, "
+        "summary_json, result_json, data_sha256) VALUES (?, 'ok', '1.0.0', 'tekst', ?, ?, ?, ?)",
+        (NOW.isoformat(), '{"asset": "SOLUSDT"}', '{"num_trades": 15}', '{"x": 1}', "ab" * 32),
+    )
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+
+    store = RunStore(path)
+    old = store.get(1)
+    assert (old.approved, old.input_text, old.strategy, old.result) == (
+        True, "tekst", {"asset": "SOLUSDT"}, {"x": 1}
+    )
+    new_id = ok_run(store, approved=False)
+    assert store.get(new_id).approved is False
+    assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+def test_new_and_migrated_databases_have_the_same_schema(tmp_path):
+    fresh = tmp_path / "fresh.sqlite3"
+    RunStore(fresh)
+    migrated = tmp_path / "migrated.sqlite3"
+    conn = sqlite3.connect(migrated)
+    conn.execute(V1_TABLE)
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+    RunStore(migrated)
+
+    def schema(path):
+        return sqlite3.connect(path).execute("PRAGMA table_info(runs)").fetchall()
+
+    assert schema(fresh) == schema(migrated)
 
 
 def test_candles_sha256_changes_with_any_value():

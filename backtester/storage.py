@@ -1,8 +1,10 @@
 """Run history in SQLite: every backtest the API runs, with what is needed to reproduce it.
 
-A run stores the input text (if any), the approved strategy JSON, the result, the SHA-256 of
-the candles used and the engine version. Each call opens its own connection, so one
-``RunStore`` can be shared by the threads of the web server.
+A run stores the input text (if any), the strategy JSON, the result, the SHA-256 of the
+candles used, the engine version and whether the user approved the strategy (a run made
+right after a translation is stored unapproved until the user confirms the read-back). Each
+call opens its own connection, so one ``RunStore`` can be shared by the threads of the web
+server.
 """
 
 from __future__ import annotations
@@ -19,10 +21,13 @@ from typing import Any
 DEFAULT_DB_PATH = Path("data") / "runs.sqlite3"
 STATUSES = ("ok", "error")
 MAX_LIST_LIMIT = 100
-# Stored in PRAGMA user_version; a database with another version is refused, not guessed at.
-DB_SCHEMA_VERSION = 1
+# Stored in PRAGMA user_version. An older database is migrated step by step; a newer one is
+# refused, not guessed at.
+DB_SCHEMA_VERSION = 2
 
-_CREATE = """
+# Version 1. A new database is created like this and then migrated, so new and migrated
+# databases always have the same schema.
+_CREATE_V1 = """
 CREATE TABLE runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL,
@@ -36,8 +41,16 @@ CREATE TABLE runs (
     error TEXT
 )
 """
+# The statement that brings the database from version n - 1 to version n.
+_MIGRATIONS = {
+    # Every run stored before version 2 was started with the approval button, so existing
+    # rows are approved. New rows always pass ``approved`` explicitly (RunStore.add).
+    2: "ALTER TABLE runs ADD COLUMN approved INTEGER NOT NULL DEFAULT 1 "
+       "CHECK (approved IN (0, 1))",
+}
 _SUMMARY_COLUMNS = (
-    "id, created_at, status, engine_version, input_text, strategy_json, summary_json, error"
+    "id, created_at, status, approved, engine_version, input_text, strategy_json, "
+    "summary_json, error"
 )
 
 
@@ -52,6 +65,7 @@ class RunSummary:
     id: int
     created_at: datetime
     status: str
+    approved: bool  # False: stored right after a translation, not yet confirmed by the user
     engine_version: str
     input_text: str | None
     strategy: dict[str, Any]
@@ -70,20 +84,27 @@ class RunStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            # Python's sqlite3 does not open a transaction before DDL by itself; without this
+            # a failed migration could leave the schema changed but the version not.
+            conn.execute("BEGIN IMMEDIATE")
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                conn.execute(_CREATE)
-                conn.execute(f"PRAGMA user_version = {DB_SCHEMA_VERSION}")
-            elif version != DB_SCHEMA_VERSION:
+            if version > DB_SCHEMA_VERSION:
                 raise StorageError(
-                    f"{self.path}: database schema version {version}, "
-                    f"expected {DB_SCHEMA_VERSION}"
+                    f"{self.path}: database schema version {version} is newer than this "
+                    f"program's {DB_SCHEMA_VERSION}"
                 )
+            if version == 0:
+                conn.execute(_CREATE_V1)
+                version = 1
+            for target in range(version + 1, DB_SCHEMA_VERSION + 1):
+                conn.execute(_MIGRATIONS[target])
+            conn.execute(f"PRAGMA user_version = {DB_SCHEMA_VERSION}")
 
     def add(
         self,
         *,
         status: str,
+        approved: bool,
         engine_version: str,
         strategy: dict[str, Any],
         input_text: str | None = None,
@@ -96,10 +117,13 @@ class RunStore:
         """Store a run and return its id.
 
         A successful run ("ok") needs ``summary``, ``result`` and ``data_sha256``; a failed run
-        ("error") needs ``error`` and has no result.
+        ("error") needs ``error`` and has no result. ``approved`` has no default: the caller
+        always states whether the user confirmed the strategy.
         """
         if status not in STATUSES:
             raise StorageError(f"unknown status {status!r}; allowed: {', '.join(STATUSES)}")
+        if not isinstance(approved, bool):
+            raise StorageError(f"approved must be True or False, got {approved!r}")
         if status == "ok" and (summary is None or result is None or data_sha256 is None):
             raise StorageError("a successful run needs summary, result and data_sha256")
         if status == "error" and (not error or result is not None):
@@ -109,12 +133,13 @@ class RunStore:
             raise StorageError("now must be timezone-aware")
         with self._connect() as conn:
             cursor = conn.execute(
-                "INSERT INTO runs (created_at, status, engine_version, input_text, "
+                "INSERT INTO runs (created_at, status, approved, engine_version, input_text, "
                 "strategy_json, summary_json, result_json, data_sha256, error) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     created_at.astimezone(UTC).isoformat(),
                     status,
+                    int(approved),
                     engine_version,
                     input_text,
                     _dumps(strategy),
@@ -134,7 +159,22 @@ class RunStore:
             ).fetchone()
         if row is None:
             return None
-        return Run(*_summary_fields(row[:8]), result=_loads(row[8]), data_sha256=row[9])
+        return Run(*_summary_fields(row[:9]), result=_loads(row[9]), data_sha256=row[10])
+
+    def approve(self, run_id: int) -> bool:
+        """Mark a successful run as approved; False if there is no such run.
+
+        Approving twice is harmless. A failed run cannot be approved: there is no result to
+        stand behind.
+        """
+        with self._connect() as conn:
+            row = conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if row is None:
+                return False
+            if row[0] != "ok":
+                raise StorageError(f"run {run_id} failed and cannot be approved")
+            conn.execute("UPDATE runs SET approved = 1 WHERE id = ?", (run_id,))
+            return True
 
     def list(self, limit: int = 20, offset: int = 0) -> list[RunSummary]:
         """Runs, newest first."""
@@ -165,11 +205,14 @@ class RunStore:
 
 
 def _summary_fields(row: tuple) -> tuple:
-    run_id, created_at, status, engine_version, input_text, strategy, summary, error = row
+    run_id, created_at, status, approved, engine_version, input_text, strategy, summary, error = (
+        row
+    )
     return (
         run_id,
         datetime.fromisoformat(created_at),
         status,
+        bool(approved),
         engine_version,
         input_text,
         json.loads(strategy),

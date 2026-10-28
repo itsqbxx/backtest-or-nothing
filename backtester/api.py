@@ -5,8 +5,10 @@ Run it with:
     python -m uvicorn backtester.api:create_app --factory --port 8000
 
 Every strategy goes through ``schema.parse_strategy``; the Polish read-back comes from
-``describe.py``; every backtest is stored in the run history. Times in responses are UNIX
-seconds (UTC), the format the chart library expects.
+``describe.py``; every backtest is stored in the run history. A complete translation
+(/api/parse) is run at once and stored unapproved; /api/backtest and /api/runs/{id}/approve
+store the user's approval. Times in responses are UNIX seconds (UTC), the format the chart
+library expects.
 """
 
 from __future__ import annotations
@@ -31,7 +33,14 @@ from backtester import translate as translator
 from backtester.describe import describe
 from backtester.engine import ENGINE_VERSION, WARMUP_BARS, BacktestResult, run_backtest
 from backtester.schema import Strategy, StrategyValidationError, parse_strategy
-from backtester.storage import DEFAULT_DB_PATH, MAX_LIST_LIMIT, Run, RunStore, RunSummary
+from backtester.storage import (
+    DEFAULT_DB_PATH,
+    MAX_LIST_LIMIT,
+    Run,
+    RunStore,
+    RunSummary,
+    StorageError,
+)
 
 # Settings that /api/parse fills in when the text leaves them out; the response names every
 # field taken from here, and the frontend shows them as editable.
@@ -63,9 +72,10 @@ class BacktestRequest(_Body):
 
 
 class ApiError(Exception):
-    def __init__(self, status_code: int, errors: list[str]):
+    def __init__(self, status_code: int, errors: list[str], run_id: int | None = None):
         self.status_code = status_code
         self.errors = errors
+        self.run_id = run_id  # set when the failed attempt was stored in the history
 
 
 def create_app(
@@ -84,7 +94,69 @@ def create_app(
 
     @app.exception_handler(ApiError)
     def _api_error(_: Request, exc: ApiError) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content={"errors": exc.errors})
+        content: dict[str, Any] = {"errors": exc.errors}
+        if exc.run_id is not None:
+            content["run_id"] = exc.run_id
+        return JSONResponse(status_code=exc.status_code, content=content)
+
+    def run_and_store(
+        strategy_json: dict[str, Any], input_text: str | None, *, approved: bool
+    ) -> dict[str, Any]:
+        """Validate, run and store one backtest; the response body of /api/backtest.
+
+        A strategy that fails validation is not stored. One that passes but cannot be run
+        (data, engine, Stage 4 feature) is stored with status "error" and raised as ApiError
+        carrying its run id.
+        """
+        strategy = _validate(strategy_json)
+        _check_window(strategy.start, strategy.end)
+
+        def failed(status_code: int, message: str) -> ApiError:
+            run_id = store.add(
+                status="error",
+                approved=approved,
+                engine_version=ENGINE_VERSION,
+                strategy=strategy_json,
+                input_text=input_text,
+                error=message,
+            )
+            return ApiError(status_code, [message], run_id=run_id)
+
+        try:
+            with cache_locks.get(strategy.asset, strategy.timeframe):
+                candles = load_candles(
+                    strategy.asset,
+                    strategy.timeframe,
+                    strategy.start,
+                    strategy.end,
+                    warmup_bars=WARMUP_BARS,
+                    cache_dir=cache_dir,
+                )
+            result = run_backtest(strategy, candles)
+        except (data.BinanceError, httpx.HTTPError) as exc:
+            raise failed(502, f"Binance is unavailable: {exc}") from None
+        except (data.DataError, ValueError, NotImplementedError) as exc:
+            raise failed(422, str(exc)) from None
+
+        payload = result_payload(strategy, candles, result)
+        sha = data.candles_sha256(candles)
+        run_id = store.add(
+            status="ok",
+            approved=approved,
+            engine_version=ENGINE_VERSION,
+            strategy=strategy_json,
+            input_text=input_text,
+            summary=payload["metrics"],
+            result=payload,
+            data_sha256=sha,
+        )
+        return {
+            "run_id": run_id,
+            "approved": approved,
+            "engine_version": ENGINE_VERSION,
+            "data_sha256": sha,
+            **payload,
+        }
 
     @app.exception_handler(RequestValidationError)
     def _bad_request(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -114,12 +186,32 @@ def create_app(
             "unsupported": list(translation.unsupported),
             "errors": [],
             "description": None,
+            "run": None,
         }
         if not missing:
             try:
                 response["description"] = describe(parse_strategy(draft))
             except StrategyValidationError as exc:
                 response["errors"] = exc.errors
+        # A complete, valid translation is run at once and stored unapproved; the user then
+        # approves it after reading the description. Text the format cannot express is not
+        # run: the strategy would not be the one described.
+        if response["description"] is not None and not translation.unsupported:
+            try:
+                body = run_and_store(draft, request.text, approved=False)
+                response["run"] = {
+                    "run_id": body["run_id"],
+                    "status": "ok",
+                    "metrics": body["metrics"],
+                    "errors": [],
+                }
+            except ApiError as exc:
+                response["run"] = {
+                    "run_id": exc.run_id,
+                    "status": "error",
+                    "metrics": None,
+                    "errors": exc.errors,
+                }
         return response
 
     @app.post("/api/describe")
@@ -128,48 +220,8 @@ def create_app(
 
     @app.post("/api/backtest")
     def backtest(request: BacktestRequest) -> dict[str, Any]:
-        strategy = _validate(request.strategy)
-        _check_window(strategy.start, strategy.end)
-        strategy_json = request.strategy
-
-        def failed(status_code: int, message: str) -> ApiError:
-            store.add(
-                status="error",
-                engine_version=ENGINE_VERSION,
-                strategy=strategy_json,
-                input_text=request.input_text,
-                error=message,
-            )
-            return ApiError(status_code, [message])
-
-        try:
-            with cache_locks.get(strategy.asset, strategy.timeframe):
-                candles = load_candles(
-                    strategy.asset,
-                    strategy.timeframe,
-                    strategy.start,
-                    strategy.end,
-                    warmup_bars=WARMUP_BARS,
-                    cache_dir=cache_dir,
-                )
-            result = run_backtest(strategy, candles)
-        except (data.BinanceError, httpx.HTTPError) as exc:
-            raise failed(502, f"Binance is unavailable: {exc}") from None
-        except (data.DataError, ValueError, NotImplementedError) as exc:
-            raise failed(422, str(exc)) from None
-
-        payload = result_payload(strategy, candles, result)
-        sha = data.candles_sha256(candles)
-        run_id = store.add(
-            status="ok",
-            engine_version=ENGINE_VERSION,
-            strategy=strategy_json,
-            input_text=request.input_text,
-            summary=payload["metrics"],
-            result=payload,
-            data_sha256=sha,
-        )
-        return {"run_id": run_id, "engine_version": ENGINE_VERSION, "data_sha256": sha, **payload}
+        # Started by the user after reading the description, so it is approved.
+        return run_and_store(request.strategy, request.input_text, approved=True)
 
     @app.get("/api/runs")
     def list_runs(limit: int = 20, offset: int = 0) -> dict[str, Any]:
@@ -188,6 +240,17 @@ def create_app(
         if run is None:
             raise ApiError(404, [f"run {run_id} not found"])
         return _run_json(run)
+
+    @app.post("/api/runs/{run_id}/approve")
+    def approve_run(run_id: int) -> dict[str, Any]:
+        """The user confirmed that the stored strategy is the one they meant."""
+        try:
+            found = store.approve(run_id)
+        except StorageError as exc:
+            raise ApiError(409, [str(exc)]) from None
+        if not found:
+            raise ApiError(404, [f"run {run_id} not found"])
+        return {"run_id": run_id, "approved": True}
 
     # Registered last: every path the API routes above do not match is a frontend file.
     app.mount("/", _RevalidatedStaticFiles(directory=WEB_DIR, html=True), name="web")
@@ -310,6 +373,7 @@ def _summary_json(run: RunSummary) -> dict[str, Any]:
         "id": run.id,
         "created_at": run.created_at.isoformat(),
         "status": run.status,
+        "approved": run.approved,
         "engine_version": run.engine_version,
         "input_text": run.input_text,
         "strategy": run.strategy,
