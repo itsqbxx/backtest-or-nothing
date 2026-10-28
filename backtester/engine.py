@@ -17,7 +17,7 @@ from backtester.schema import Condition, Operand, Strategy
 
 # Stored with every run. Bump it with every change that can change a result, so a stored
 # result can always be traced to the rules that produced it.
-ENGINE_VERSION = "1.0.0"
+ENGINE_VERSION = "1.1.0"
 
 # Indicators need at least this many candles before the window start.
 WARMUP_BARS = 300

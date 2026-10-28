@@ -8,8 +8,9 @@ interactive chart.
 translation of a strategy text by a language model), Stage 3A (HTTP API with run history) and
 Stage 3B (web app) work, and the private MVP runs on the owner's home server (Stage 3C,
 reachable through Tailscale only, behind a password: [docs/deployment.md](docs/deployment.md)).
-The engine reproduces the SOL reference result. Stop loss, take profit and risk sizing come in
-Stage 4 (see the [roadmap](docs/roadmap.md)).
+Stage 4 adds stop loss, take profit, risk sizing (`risk_pct`) and candle intervals from 15m
+to 1d. The engine reproduces both TextToQuant reference results (SOL and BTC). Next: Stage 5
+(see the [roadmap](docs/roadmap.md)).
 
 ## How it works
 
@@ -113,8 +114,8 @@ a text leaves out from `examples/settings/base.json` and lists every field it fi
 | `GET /api/runs/{id}` | | one run with its full result |
 | `POST /api/runs/{id}/approve` | | marks the run approved (no new computation) |
 
-Errors are `{"errors": [...]}`: 422 for an invalid request or strategy, a Stage 4 feature or a
-data problem; 404 for an unknown run; 502 when Binance or DeepSeek fails. Times are UNIX
+Errors are `{"errors": [...]}`: 422 for an invalid request or strategy or a data
+problem; 404 for an unknown run; 502 when Binance or DeepSeek fails. Times are UNIX
 seconds (UTC). `serve` itself has no password: keep it on `127.0.0.1`. On the server the
 password comes from Caddy in front of it (see [docs/deployment.md](docs/deployment.md)).
 

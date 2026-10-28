@@ -199,7 +199,7 @@ Planned after the private MVP; the portal will become public.
   API terms for showing their data publicly.
 - Error tracking and basic usage statistics.
 
-## Stage 4: risk management and more markets
+## Stage 4: risk management and more markets (done 2026-10-28, engine 1.1.0)
 
 - Engine: stop loss and take profit (checked on candle low / high, stop first when both hit,
   open price on gaps), `risk_pct` sizing (done 2026-10-28). The BTC reference test is enabled
@@ -214,7 +214,7 @@ Planned after the private MVP; the portal will become public.
   (`both_levels_hit`) and counted on the result screen; rule 19 assumes the stop.
 - Multiple assets: moved to Stage 5 (decided with the user on 2026-10-28), since it changes
   the portfolio model.
-- Frontend: stop / take-profit levels on the chart, timeframe and asset selection.
+- Frontend: stop / take-profit levels on the chart, timeframe selection (done).
 
 ## Stage 5: robustness
 
