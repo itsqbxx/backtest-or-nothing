@@ -13,8 +13,8 @@ understood, and sees a deterministic backtest on real Binance data on an interac
 | 2B | Language-model translator: strategy text → strategy JSON | done | yes |
 | 3A | Backend: FastAPI, run history in SQLite | done | yes |
 | 3B | Frontend: strategy screen, chart, results, history | done | yes |
-| 3C | Deployment: Docker, server, domain, HTTPS, CI | next | yes |
-| 3D | Public launch: accounts, limits, legal pages | planned | only if the portal is public |
+| 3C | Deployment: Docker, home server over Tailscale, password, CI, backups | done | yes |
+| 3D | Public launch: domain, HTTPS, accounts, limits, legal pages | planned | only if the portal is public |
 | 4 | Stop loss, take profit, risk sizing, 4h / 1h, more assets | planned | no |
 | 5 | Robustness: train/test, walk-forward, parameter search | planned | no |
 | 6 | Market scanner, alerts | optional | no |
@@ -130,7 +130,28 @@ Screens:
 - Loading and error states, a layout that works on a phone, a "not investment advice" note.
 - Checks: a manual test checklist plus a browser smoke test of the main flow.
 
-## Stage 3C: deployment (portal online)
+## Stage 3C: deployment (portal online) (done)
+
+Running since 2026-10-28; how to install, update, back up and restore:
+[deployment.md](deployment.md). Decided with the user on 2026-10-28:
+
+- The site is published **only on the server's Tailscale address** (Docker bypasses ufw, so
+  the port is bound to that one address). No domain and no port forwarding: the domain,
+  HTTPS and public access move to Stage 3D.
+- The server pulls the code from GitHub with a read-only deploy key; `deploy/update.sh`
+  deploys by hand. CI checks every push but does not deploy (that would need GitHub inside
+  the tailnet).
+- Secrets live outside the repository in `~/.config/backtest-or-nothing/` (mode 600); the
+  site password is stored only as a bcrypt hash.
+- Run-history backups every night, never deleted automatically (a retention rule can come
+  later); a backup before every update and every restore. The candle cache is not backed
+  up (it is downloaded again).
+- Python packages pinned in `constraints.txt` for the image, so the server computes with
+  the versions the tests passed with.
+- Not done: an uptime monitor and log rotation beyond Docker's size limit (3 × 10 MB per
+  container).
+
+The plan as written before implementation:
 
 - `Dockerfile` (slim Python image, non-root user) and Docker Compose: the app (uvicorn) and
   Caddy as reverse proxy with automatic HTTPS. Volumes for the candle cache and SQLite.
@@ -158,6 +179,8 @@ Result: the MVP is online.
 
 Planned after the private MVP; the portal will become public.
 
+- Domain and HTTPS (Caddy with Let's Encrypt), and a way in from the internet: port
+  forwarding with dynamic DNS, or a tunnel if the provider uses CGNAT (moved here from 3C).
 - Accounts (email link or Google sign-in) and per-user history.
 - Limits that protect costs: requests per user / IP, translations per day, window length.
 - Legal: "not investment advice", privacy policy (GDPR, if emails are stored; it must name
@@ -204,6 +227,6 @@ Taken with the user on 2026-10-26:
    them prefilled and editable, marked as "check this", so nothing is set silently.
 3. **Frontend technology.** Proposal: plain JavaScript for the MVP; move to a framework only
    if the screens outgrow it.
-4. **Server details** for Stage 3C. Known: home server, Intel (x86-64). To check: operating
-   system, Docker, whether `api.binance.com` answers from it, public IP (fixed, dynamic or
+4. **Public address** for Stage 3D (decided for 3C: Ubuntu 26.04, Docker, Binance reachable,
+   access through Tailscale only). To check before going public: public IP (fixed, dynamic or
    behind CGNAT).

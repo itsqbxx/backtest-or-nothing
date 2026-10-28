@@ -6,9 +6,10 @@ interactive chart.
 
 **Status:** Stage 0 (data), Stage 1 (engine, long only, `1d`), Stage 2 (Polish read-back,
 translation of a strategy text by a language model), Stage 3A (HTTP API with run history) and
-Stage 3B (web app) work; the engine reproduces the SOL reference result. Deployment on a
-server is next; stop loss, take profit and risk sizing come in Stage 4 (see the
-[roadmap](docs/roadmap.md)).
+Stage 3B (web app) work, and the private MVP runs on the owner's home server (Stage 3C,
+reachable through Tailscale only, behind a password: [docs/deployment.md](docs/deployment.md)).
+The engine reproduces the SOL reference result. Stop loss, take profit and risk sizing come in
+Stage 4 (see the [roadmap](docs/roadmap.md)).
 
 ## How it works
 
@@ -112,7 +113,8 @@ a text leaves out from `examples/settings/base.json` and lists every field it fi
 
 Errors are `{"errors": [...]}`: 422 for an invalid request or strategy, a Stage 4 feature or a
 data problem; 404 for an unknown run; 502 when Binance or DeepSeek fails. Times are UNIX
-seconds (UTC). The server has no password yet: keep it on `127.0.0.1` until Stage 3C.
+seconds (UTC). `serve` itself has no password: keep it on `127.0.0.1`. On the server the
+password comes from Caddy in front of it (see [docs/deployment.md](docs/deployment.md)).
 
 ## Tests
 
@@ -132,9 +134,12 @@ checklist to go through before merging a frontend change.
 backtester/      package: data, schema, indicators, engine, metrics, describe, translate,
                  storage (run history), api (FastAPI), cli
 backtester/web/  the web app: index.html, app.js, style.css, vendored lightweight-charts
+deploy/          Docker Compose + Caddy for the server, setup / update / backup / restore scripts
 examples/        example strategies (JSON); examples/settings/ holds --base settings files
 scripts/         record_deepseek_answers.py (re-records the model answers used by the tests)
 tests/           tests, golden_results.json (reference numbers), fixtures/ (recorded answers)
-docs/            strategy schema, engine rules, roadmap, manual test checklist
+docs/            strategy schema, engine rules, roadmap, manual test checklist, deployment
+Dockerfile       the app image; constraints.txt pins its package versions
+.github/         CI: lint, offline tests and the Docker image on every push
 data/            Parquet candle cache and runs.sqlite3 run history (git-ignored)
 ```

@@ -61,6 +61,23 @@ py -m venv .venv
 Tests that need the Binance API carry the `network` pytest marker. Tests that call the paid
 DeepSeek API carry the `llm` marker and run only with `--run-llm` (key in `DEEPSEEK_API_KEY`).
 
+## Server (Stage 3C)
+
+The private MVP runs on the owner's home server, reachable only through Tailscale
+(`http://100.109.47.97:8090`, behind a Caddy password). Everything about it is in
+[docs/deployment.md](docs/deployment.md); `deploy/` holds the Compose file and the scripts.
+
+- SSH: `ssh kuba@100.109.47.97`. The key lives in the owner's KeePassXC; when SSH is
+  refused, the database is locked: ask the owner to unlock it, never ask for a password.
+- Deploy with `bash deploy/update.sh` on the server (it backs up the run history first). The
+  server tracks a branch of the GitHub repository: push first, then update.
+- Secrets (`~/.config/backtest-or-nothing/`) are set by the owner with
+  `deploy/setup-secrets.sh`; never read, print or write them. Persistent server
+  configuration (crontab, systemd, sudo) is changed by the owner, not by Claude.
+- Run-history backups are never deleted.
+- When dependencies change in `pyproject.toml`, update the pins in `constraints.txt` too
+  (`tests/test_packaging.py` checks it).
+
 ## Build plan
 
 1. **Step 1:** repository skeleton, docs, examples, reference tests (failing on purpose).
