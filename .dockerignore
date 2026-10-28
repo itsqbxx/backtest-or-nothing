@@ -1,0 +1,9 @@
+# Only what the image needs goes into the build context: no secrets, data, tests or tools.
+*
+!pyproject.toml
+!README.md
+!constraints.txt
+!backtester/
+!examples/settings/
+**/__pycache__
+**/*.py[cod]
