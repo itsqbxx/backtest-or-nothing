@@ -48,7 +48,8 @@ def seconds(day: int) -> int:
     return int((START + pd.Timedelta(days=day)).timestamp())
 
 
-def fake_candles(symbol, timeframe, start, end, warmup_bars=0, *, cache_dir=None):
+def fake_candles(symbol, timeframe, start, end, warmup_bars=0, *, cache_dir=None,
+                 allow_gaps=False):
     closes = [50.0] * warmup_bars + [float(c) for c in WINDOW_CLOSES]
     index = pd.date_range(START - pd.Timedelta(days=warmup_bars), periods=len(closes), freq="D")
     return pd.DataFrame(
@@ -187,6 +188,24 @@ def test_data_errors_are_mapped_and_stored(store, loader, status, message):
     (run,) = store.list()
     assert run.status == "error"
     assert message in run.error
+
+
+def test_gaps_in_the_data_are_reported_with_the_result(store):
+    def loader_with_gap(*args, **kwargs):
+        assert kwargs["allow_gaps"] is True
+        return fake_candles(*args, **kwargs).drop(START + pd.Timedelta(days=2))
+
+    http = client(store, load_candles=loader_with_gap)
+    response = http.post("/api/backtest", json={"strategy": STRATEGY})
+    assert response.status_code == 200
+    gaps = response.json()["data_gaps"]
+    assert gaps == [{"after": seconds(1), "before": seconds(3), "missing_candles": 1}]
+    assert store.get(response.json()["run_id"]).result["data_gaps"] == gaps
+
+
+def test_complete_data_has_no_gaps(store):
+    response = client(store).post("/api/backtest", json={"strategy": STRATEGY})
+    assert response.json()["data_gaps"] == []
 
 
 def test_stage_4_feature_is_refused(store):

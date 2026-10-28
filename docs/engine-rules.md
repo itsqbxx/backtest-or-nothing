@@ -93,6 +93,12 @@ The rules above left these points open. They were decided with the user in Step 
     candle (rules 2 and 7).
 12. **Stage 4 (still open).** Stop loss and take profit are not checked on the entry candle,
     because the entry fills at its close.
+13. **Gaps in the data** (decided with the user on 2026-10-28). Binance has no candles for
+    some exchange outages (e.g. BTCUSDT 2023-03-24 12:00–14:00 UTC on 1h). The engine works
+    on the candles it gets, in order: the candles around a gap count as consecutive for the
+    indicators, the entry state change and the equity curve. Every result lists the gaps in
+    `data_gaps` and the result screen warns about them. The alternative, refusing the
+    window, would make long intraday windows unavailable.
 
 ## Known differences from TextToQuant
 

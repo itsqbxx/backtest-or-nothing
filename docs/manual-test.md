@@ -40,6 +40,12 @@ Tick each item; anything that does not match is a bug.
 - [ ] **Uruchom ponownie** creates a new run with the same numbers.
 - [ ] **Otwórz w edytorze** brings the strategy and its text back to the strategy screen.
 - [ ] `#/wynik/999999` shows "nie ma uruchomienia nr 999999".
+- [ ] An intraday run (e.g. SOLUSDT 4h, 2023-10-24 – 2026-10-23) shows "Godziny w UTC.", the
+      whole window on the chart, hours on the time axis and in the trade table.
+- [ ] BTCUSDT 1h, 2023-03-01 – 2023-04-30 shows the yellow **Luki w danych Binance (1)**
+      notice: "24.03.2023 12:00 → 24.03.2023 14:00: brak 1 świecy".
+- [ ] Interval 15m on a 3-year window: the read-back shows the Polish limit error (105216
+      candles, limit 50000) and the run button is blocked.
 
 ## History screen
 

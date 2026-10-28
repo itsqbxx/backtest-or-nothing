@@ -131,6 +131,7 @@ def create_app(
                     strategy.end,
                     warmup_bars=WARMUP_BARS,
                     cache_dir=cache_dir,
+                    allow_gaps=True,
                 )
             result = run_backtest(strategy, candles)
         except (data.BinanceError, httpx.HTTPError) as exc:
@@ -272,8 +273,21 @@ class _RevalidatedStaticFiles(StaticFiles):
 def result_payload(
     strategy: Strategy, candles: pd.DataFrame, result: BacktestResult
 ) -> dict[str, Any]:
-    """Everything the result screen draws: metrics, trades, chart series and markers."""
+    """Everything the result screen draws: metrics, trades, chart series and markers.
+
+    ``data_gaps`` lists the stretches Binance has no candles for (warmup included): the
+    engine treats the candles around a gap as consecutive, so the result screen warns.
+    """
     window = candles.loc[result.equity.index]
+    step = data.TIMEFRAMES[strategy.timeframe]
+    gaps = [
+        {
+            "after": _seconds(before),
+            "before": _seconds(after),
+            "missing_candles": int((after - before) / step) - 1,
+        }
+        for before, after in data.find_gaps(candles, strategy.timeframe)
+    ]
     trades = [
         {
             "entry_time": _seconds(trade.entry_time),
@@ -300,6 +314,7 @@ def result_payload(
             "start": str(strategy.start),
             "end": str(strategy.end),
         },
+        "data_gaps": gaps,
         "metrics": {
             "total_return_pct": result.total_return_pct,
             "buy_and_hold_pct": result.buy_and_hold_pct,

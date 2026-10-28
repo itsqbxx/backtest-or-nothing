@@ -9,7 +9,7 @@ import httpx
 import pandas as pd
 import pytest
 
-from backtester.data import COLUMNS, DataError, load_candles
+from backtester.data import COLUMNS, DataError, find_gaps, load_candles
 
 DAY = pd.Timedelta(days=1)
 
@@ -85,6 +85,7 @@ def load(
     warmup_bars: int = 0,
     timeframe: str = "1d",
     client: httpx.Client | None = None,
+    allow_gaps: bool = False,
 ) -> pd.DataFrame:
     with client or fake.client() as http:
         return load_candles(
@@ -96,6 +97,7 @@ def load(
             cache_dir=cache_dir,
             client=http,
             now=fake.now,
+            allow_gaps=allow_gaps,
         )
 
 
@@ -206,6 +208,50 @@ def test_missing_candle_is_an_error(tmp_path):
         load(fake, tmp_path, "2021-01-01", "2021-01-31")
 
 
+def test_allow_gaps_returns_candles_around_a_gap(tmp_path):
+    fake = FakeBinance("2020-01-01", now="2021-06-01 12:00", missing=("2021-01-15", "2021-01-16"))
+    candles = load(fake, tmp_path, "2021-01-01", "2021-01-31", allow_gaps=True)
+
+    assert len(candles) == 29
+    assert find_gaps(candles, "1d") == [(ts("2021-01-14"), ts("2021-01-17"))]
+
+
+def test_allow_gaps_reaches_further_back_for_the_warmup(tmp_path):
+    missing = ("2020-12-25", "2020-12-26", "2020-12-27")
+    fake = FakeBinance("2020-01-01", now="2021-06-01 12:00", missing=missing)
+    candles = load(fake, tmp_path, "2021-01-01", "2021-01-31", warmup_bars=10, allow_gaps=True)
+
+    assert (candles.index < ts("2021-01-01")).sum() == 10
+    assert candles.index[0] == ts("2020-12-19")
+    assert len(find_gaps(candles, "1d")) == 1
+
+
+def test_allow_gaps_still_needs_the_first_window_candle(tmp_path):
+    fake = FakeBinance("2020-01-01", now="2021-06-01 12:00", missing=("2021-01-01",))
+    with pytest.raises(DataError, match="first window candle 2021-01-01 00:00 UTC is missing"):
+        load(fake, tmp_path, "2021-01-01", "2021-01-31", warmup_bars=3, allow_gaps=True)
+
+
+def test_allow_gaps_still_needs_enough_history(tmp_path):
+    fake = FakeBinance("2021-01-01", now="2021-06-01 12:00")
+    with pytest.raises(DataError, match="only 4 candles before 2021-01-05"):
+        load(fake, tmp_path, "2021-01-05", "2021-01-31", warmup_bars=10, allow_gaps=True)
+
+
+@pytest.mark.parametrize(
+    ("timeframe", "minutes"),
+    [("15m", 15), ("30m", 30), ("2h", 120), ("6h", 360), ("8h", 480), ("12h", 720)],
+)
+def test_new_intraday_timeframes_cover_whole_days(tmp_path, timeframe, minutes):
+    step = pd.Timedelta(minutes=minutes)
+    fake = FakeBinance("2020-12-25", now="2021-01-10", step=step)
+    candles = load(fake, tmp_path, "2021-01-01", "2021-01-02", warmup_bars=5, timeframe=timeframe)
+
+    assert len(candles) == 5 + 2 * 24 * 60 // minutes
+    assert candles.index[5] == ts("2021-01-01 00:00")
+    assert candles.index[-1] == ts("2021-01-03") - step
+
+
 def test_binance_error_is_reported(tmp_path):
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, json={"code": -1121, "msg": "Invalid symbol."})
@@ -219,7 +265,7 @@ def test_binance_error_is_reported(tmp_path):
 @pytest.mark.parametrize(
     ("kwargs", "error", "message"),
     [
-        ({"timeframe": "1w"}, ValueError, "allowed: 1d, 4h, 1h"),
+        ({"timeframe": "1w"}, ValueError, "allowed: 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d"),
         ({"symbol": "btcusdt"}, ValueError, "upper-case"),
         ({"start": date(2021, 2, 1)}, ValueError, "after end"),
         ({"warmup_bars": -1}, ValueError, "non-negative"),

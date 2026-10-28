@@ -25,7 +25,21 @@ from backtester.indicators import INDICATORS
 
 SCHEMA_VERSION = 1
 OPERATORS = ("above", "below", "crosses_above", "crosses_below")
-TIMEFRAMES = ("1d",)  # Stage 4 adds 4h and 1h
+# Candle intervals and how many candles each has per UTC day (every one divides a day).
+CANDLES_PER_DAY = {
+    "15m": 96,
+    "30m": 48,
+    "1h": 24,
+    "2h": 12,
+    "4h": 6,
+    "6h": 4,
+    "8h": 3,
+    "12h": 2,
+    "1d": 1,
+}
+TIMEFRAMES = tuple(CANDLES_PER_DAY)
+# Most candles one backtest window may hold: every run stores its candles for the chart.
+MAX_WINDOW_CANDLES = 50_000
 DIRECTIONS = ("long",)
 SIZING_TYPES = ("equity_pct", "risk_pct")
 
@@ -178,6 +192,13 @@ class Strategy(_Model):
         problems = []
         if self.start >= self.end:
             problems.append(f"start {self.start} must be before end {self.end}")
+        elif self.timeframe in CANDLES_PER_DAY:
+            candles = ((self.end - self.start).days + 1) * CANDLES_PER_DAY[self.timeframe]
+            if candles > MAX_WINDOW_CANDLES:
+                problems.append(
+                    f"the window holds {candles} {self.timeframe} candles, more than the "
+                    f"maximum {MAX_WINDOW_CANDLES}; shorten the window or use a longer timeframe"
+                )
         if not self.entry:
             problems.append("entry must contain at least one condition")
         if not self.exit and self.stop_loss_pct is None:

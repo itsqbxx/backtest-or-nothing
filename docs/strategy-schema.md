@@ -35,7 +35,7 @@ Unknown fields are rejected.
 |---|---|---|
 | `schema_version` | integer | Must be `1`. |
 | `asset` | string | Binance spot symbol, e.g. `"SOLUSDT"`. |
-| `timeframe` | string | Candle interval. Stage 1: `"1d"`. Stage 4 adds `"4h"` and `"1h"`. |
+| `timeframe` | string | Candle interval: `"15m"`, `"30m"`, `"1h"`, `"2h"`, `"4h"`, `"6h"`, `"8h"`, `"12h"` or `"1d"` (each divides a UTC day). |
 | `start` | date `"YYYY-MM-DD"` | First day of the backtest window (UTC). |
 | `end` | date `"YYYY-MM-DD"` | Last day of the window (UTC), inclusive. |
 | `direction` | string | `"long"` (the only direction for now). |
@@ -129,7 +129,10 @@ Additional checks:
 
 - Types are strict: `"15"`, `15.0` and `true` are not a `period`; `true` is not a number.
 - `schema_version` must be exactly `1`; `direction` must be `"long"`; `timeframe` must be
-  `"1d"` (Stage 1). Errors list the allowed values.
+  one of the intervals above. Errors list the allowed values.
+- The window holds at most `MAX_WINDOW_CANDLES` = 50 000 candles (days × candles per day),
+  because every run stores its candles for the chart: e.g. 1h up to about 5.7 years, 15m up
+  to about 1.4 years.
 - Dates are exactly `YYYY-MM-DD`.
 - `asset` is upper-case letters and digits only; it is not normalised.
 - `equity_pct` value in (0, 100]; `risk_pct` value > 0.

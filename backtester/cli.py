@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import uvicorn
 
-from backtester.data import DEFAULT_CACHE_DIR, DataError, load_candles
+from backtester.data import DEFAULT_CACHE_DIR, DataError, find_gaps, load_candles
 from backtester.describe import describe
 from backtester.engine import WARMUP_BARS, BacktestResult, run_backtest
 from backtester.schema import Strategy, StrategyValidationError, parse_strategy
@@ -174,12 +174,15 @@ def _run(path: Path, cache_dir: Path) -> int:
             strategy.end,
             warmup_bars=WARMUP_BARS,
             cache_dir=cache_dir,
+            allow_gaps=True,
         )
         result = run_backtest(strategy, candles)
     except (DataError, httpx.HTTPError, ValueError, NotImplementedError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(format_report(strategy, result))
+    for before, after in find_gaps(candles, strategy.timeframe):
+        print(f"warning: Binance has no candles between {before} and {after}", file=sys.stderr)
     return 0
 
 

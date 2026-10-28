@@ -85,6 +85,9 @@ const POLISH = [
   [/(stop_loss_pct|take_profit_pct|sizing type '\w+') is a Stage 4 feature and is not supported yet/g,
     "$1: ta funkcja pojawi się w Etapie 4 i nie jest jeszcze obsługiwana"],
   [/the window has (\d+) days; the limit is (\d+) days/g, "okres ma $1 dni; limit to $2 dni"],
+  [/the window holds (\d+) (\w+) candles, more than the maximum (\d+); shorten the window or use a longer timeframe/g,
+    "okres ma $1 świec $2, więcej niż limit $3; skróć okres albo wybierz dłuższy interwał"],
+  [/the first window candle (.+?) is missing/g, "brakuje pierwszej świecy okresu ($1)"],
   [/is not closed yet \(closes at (.+?)\); choose an earlier end date/g,
     "nie jest jeszcze zamknięta (zamknie się $1); wybierz wcześniejszą datę końca"],
   [/first available candle is (.+?), after the start (.+)/g,
@@ -114,7 +117,11 @@ function toPolish(message) {
 // Settings the form edits. Entry and exit rules come from the text or the JSON editor only.
 const FIELDS = [
   { path: "asset", label: "Symbol (Binance)", type: "text", placeholder: "np. SOLUSDT" },
-  { path: "timeframe", label: "Interwał świec", type: "select", options: [["1d", "dzienne (1d)"]] },
+  { path: "timeframe", label: "Interwał świec", type: "select", options: [
+    ["15m", "15 minut (15m)"], ["30m", "30 minut (30m)"], ["1h", "1 godzina (1h)"],
+    ["2h", "2 godziny (2h)"], ["4h", "4 godziny (4h)"], ["6h", "6 godzin (6h)"],
+    ["8h", "8 godzin (8h)"], ["12h", "12 godzin (12h)"], ["1d", "dzienne (1d)"],
+  ] },
   { path: "start", label: "Od", type: "date" },
   { path: "end", label: "Do (włącznie)", type: "date" },
   { path: "direction", label: "Kierunek", type: "select", options: [["long", "tylko długie (long)"]] },
@@ -452,6 +459,20 @@ function day(seconds) {
   return new Date(seconds * 1000).toLocaleDateString("pl-PL", { timeZone: "UTC" });
 }
 
+// Candle length in seconds, for the intervals the schema allows.
+const TIMEFRAME_SECONDS = {
+  "15m": 900, "30m": 1800, "1h": 3600, "2h": 7200, "4h": 14400,
+  "6h": 21600, "8h": 28800, "12h": 43200, "1d": 86400,
+};
+
+// A candle time: the day for daily candles, the day and the UTC hour for shorter ones.
+function moment(seconds, timeframe) {
+  if (timeframe === "1d") return day(seconds);
+  const time = new Date(seconds * 1000).toLocaleTimeString("pl-PL",
+    { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
+  return `${day(seconds)} ${time}`;
+}
+
 function signClass(value) {
   return value > 0 ? "up" : value < 0 ? "down" : "";
 }
@@ -473,6 +494,7 @@ async function renderResult(runId) {
     `${s.asset} · ${s.timeframe} · ${s.start} – ${s.end} · uruchomiono `,
     new Date(run.created_at).toLocaleString("pl-PL")));
   if (run.input_text) app.append(el("p", { class: "muted small" }, `Opis: „${run.input_text}”`));
+  if (s.timeframe !== "1d") app.append(el("p", { class: "muted small" }, "Godziny w UTC."));
   const unapproved = run.status === "ok" && !run.approved;
   if (unapproved) app.append(await approvalNotice(run));
   if (window.location.hash !== `#/wynik/${runId}`) return;
@@ -491,13 +513,33 @@ async function renderResult(runId) {
   }
   const result = run.result;
   const chartBox = el("div", { class: "chart" });
+  const gaps = gapsNotice(result.data_gaps || [], s.timeframe);
+  if (gaps) app.append(gaps);
   app.append(
     metricCards(result.metrics, s.initial_capital),
     el("section", { class: "card" }, chartLegend(result), chartBox),
-    tradesTable(result.trades),
+    tradesTable(result.trades, s.timeframe),
     actions,
   );
-  currentChart = drawChart(chartBox, result);
+  currentChart = drawChart(chartBox, result, s.timeframe);
+}
+
+// "1 świecy", "3 świec", "5 świec": the genitive after "brak".
+function candlesWord(n) {
+  return `${n} ${n === 1 ? "świecy" : "świec"}`;
+}
+
+// Binance has no candles for some stretches (exchange outages); the engine joins the candles
+// around a gap as if they were consecutive, so the result is shown with this warning.
+function gapsNotice(gaps, timeframe) {
+  if (gaps.length === 0) return null;
+  const shown = gaps.slice(0, 5).map((gap) =>
+    `${moment(gap.after, timeframe)} → ${moment(gap.before, timeframe)}: brak ${candlesWord(gap.missing_candles)}`);
+  if (gaps.length > 5) shown.push(`…i jeszcze ${gaps.length - 5}`);
+  return el("div", { class: "notice warn" },
+    el("strong", {}, `Luki w danych Binance (${gaps.length}). `),
+    "Świece przed i po luce są liczone jako kolejne, więc wskaźniki i wynik mogą się różnić od danych bez przerw.",
+    el("ul", {}, shown.map((item) => el("li", {}, item))));
 }
 
 // For a run stored right after a translation: the read-back to check, and the approve button.
@@ -552,7 +594,7 @@ function chartLegend(result) {
     el("span", { class: "muted" }, "dolny panel: kapitał"));
 }
 
-function drawChart(container, result) {
+function drawChart(container, result, timeframe) {
   const css = getComputedStyle(document.documentElement);
   const color = (name) => css.getPropertyValue(name).trim();
   const LC = window.LightweightCharts;
@@ -565,7 +607,8 @@ function drawChart(container, result) {
     },
     grid: { vertLines: { color: color("--border") }, horzLines: { color: color("--border") } },
     rightPriceScale: { borderColor: color("--border") },
-    timeScale: { borderColor: color("--border") },
+    // A tiny minimum bar spacing lets fitContent show the whole window, even 50 000 candles.
+    timeScale: { borderColor: color("--border"), timeVisible: timeframe !== "1d", minBarSpacing: 0.001 },
     localization: { locale: "pl-PL", priceFormatter: (value) => price.format(value) },
   });
 
@@ -607,17 +650,17 @@ function drawChart(container, result) {
   return chart;
 }
 
-function tradesTable(trades) {
+function tradesTable(trades, timeframe) {
   if (trades.length === 0) {
     return el("section", { class: "card" }, el("p", { class: "muted" }, "Brak transakcji w tym okresie."));
   }
-  const DAY = 86400;
+  const candle = TIMEFRAME_SECONDS[timeframe];
   const rows = trades.map((trade, i) => el("tr", {
     class: "clickable",
     title: "Pokaż na wykresie",
     onclick: () => {
       // Show the trade with some context around it.
-      const margin = Math.max(5 * DAY, (trade.exit_time - trade.entry_time) / 2);
+      const margin = Math.max(5 * candle, (trade.exit_time - trade.entry_time) / 2);
       currentChart?.timeScale().setVisibleRange({
         from: trade.entry_time - margin, to: trade.exit_time + margin,
       });
@@ -626,16 +669,18 @@ function tradesTable(trades) {
     },
   },
     el("td", {}, String(i + 1)),
-    el("td", {}, day(trade.entry_time)),
+    el("td", {}, moment(trade.entry_time, timeframe)),
     el("td", { class: "num" }, price.format(trade.entry_price)),
-    el("td", {}, day(trade.exit_time)),
+    el("td", {}, moment(trade.exit_time, timeframe)),
     el("td", { class: "num" }, price.format(trade.exit_price)),
     el("td", { class: `num ${signClass(trade.return_pct)}` }, pct(trade.return_pct)),
     el("td", { class: "muted" },
       trade.exit_reason === "end_of_window" ? "koniec okresu" : "sygnał wyjścia")));
   return el("section", { class: "card" },
     el("h2", {}, "Transakcje"),
-    el("p", { class: "muted small" }, "Kliknij wiersz, żeby zobaczyć transakcję na wykresie. Zwrot po kosztach."),
+    el("p", { class: "muted small" }, "Kliknij wiersz, żeby zobaczyć transakcję na wykresie. Zwrot po kosztach.",
+      // The table shows a candle's open time, like the chart; the fill is at its close.
+      timeframe === "1d" ? "" : " Godzina to otwarcie świecy (UTC); transakcja zapada na jej zamknięciu."),
     el("div", { class: "table-wrap" },
       el("table", {},
         el("thead", {}, el("tr", {},

@@ -8,7 +8,17 @@ from __future__ import annotations
 
 from backtester.schema import Condition, Operand, Strategy
 
-TIMEFRAME_NAMES = {"1d": "świece dzienne", "4h": "świece 4-godzinne", "1h": "świece godzinowe"}
+TIMEFRAME_NAMES = {
+    "15m": "świece 15-minutowe",
+    "30m": "świece 30-minutowe",
+    "1h": "świece godzinowe",
+    "2h": "świece 2-godzinne",
+    "4h": "świece 4-godzinne",
+    "6h": "świece 6-godzinne",
+    "8h": "świece 8-godzinne",
+    "12h": "świece 12-godzinne",
+    "1d": "świece dzienne",
+}
 DIRECTION_NAMES = {"long": "tylko pozycje długie"}
 OPERATOR_NAMES = {
     "above": "powyżej",

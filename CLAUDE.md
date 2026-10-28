@@ -104,10 +104,15 @@ client=None, now=None) -> pandas.DataFrame`
 - Returns exactly `warmup_bars` candles before `start`, plus every candle whose open time falls
   on a UTC day from `start` through `end` inclusive.
 - `start` / `end` must be `datetime.date` (a `datetime` is rejected). Loader timeframes:
-  `1d`, `4h`, `1h`.
+  `15m`, `30m`, `1h`, `2h`, `4h`, `6h`, `8h`, `12h`, `1d` (each divides a UTC day).
 - Raises `DataError` instead of returning fewer candles: last candle not closed yet, not
   enough history for the warmup, start before the first listed candle, missing candles,
   Binance API error.
+- `allow_gaps=True` (used by the API and the CLI, decided with the user on 2026-10-28):
+  candles Binance never produced (exchange outages) are not an error; the loader reaches
+  further back so there are still exactly `warmup_bars` candles before `start`, and
+  `find_gaps` lists the gaps, which every result reports (`data_gaps`). The first and last
+  window candles must exist.
 - `client` (an `httpx.Client`) and `now` exist so tests can run offline
   (`tests/test_data.py` uses `httpx.MockTransport`).
 

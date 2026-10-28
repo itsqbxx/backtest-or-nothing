@@ -7,9 +7,11 @@ import json
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
-from backtester.schema import StrategyValidationError, parse_strategy
+from backtester.data import TIMEFRAMES as TIMEFRAMES_DATA
+from backtester.schema import CANDLES_PER_DAY, StrategyValidationError, parse_strategy
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 BASE = json.loads((EXAMPLES / "sol_sma15_sma30.json").read_text(encoding="utf-8"))
@@ -63,8 +65,8 @@ def test_accepts_dict_and_constant_operand():
             "sizing.type: unknown sizing type 'kelly'; allowed: equity_pct, risk_pct",
         ),
         (
-            lambda d: d.update(timeframe="4h"),
-            "timeframe: unsupported timeframe '4h'; allowed: 1d",
+            lambda d: d.update(timeframe="1w"),
+            "timeframe: unsupported timeframe '1w'; allowed: 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d",
         ),
         (
             lambda d: d.update(direction="short"),
@@ -108,6 +110,23 @@ def test_operand_shape(operand, message):
 def test_start_must_be_before_end():
     errors = errors_for(lambda d: d.update(start="2026-10-23"))
     assert errors == ["start 2026-10-23 must be before end 2026-10-23"]
+
+
+def test_window_candle_limit():
+    # 2023-10-24 .. 2026-10-23 is 1096 days: 26 304 hourly candles, 105 216 of 15 minutes.
+    assert parse_strategy({**BASE, "timeframe": "1h"}).timeframe == "1h"
+    errors = errors_for(lambda d: d.update(timeframe="15m"))
+    assert errors == [
+        "the window holds 105216 15m candles, more than the maximum 50000; "
+        "shorten the window or use a longer timeframe"
+    ]
+    assert parse_strategy({**BASE, "timeframe": "15m", "start": "2025-06-01"}).timeframe == "15m"
+
+
+def test_schema_and_loader_know_the_same_timeframes():
+    for name, per_day in CANDLES_PER_DAY.items():
+        assert TIMEFRAMES_DATA[name] * per_day == pd.Timedelta(days=1)
+    assert list(CANDLES_PER_DAY) == list(TIMEFRAMES_DATA)
 
 
 @pytest.mark.parametrize("value", ["2023-10-24T00:00", "24.10.2023", "2023-02-30", 20231024])

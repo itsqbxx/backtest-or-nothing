@@ -20,12 +20,21 @@ BINANCE_KLINES_URL = "https://api.binance.com/api/v3/klines"
 PAGE_LIMIT = 1000  # maximum number of klines Binance returns per request
 HTTP_TIMEOUT_S = 30.0
 
-# Supported candle intervals (Binance interval names) and their length.
+# Supported candle intervals (Binance interval names) and their length. Every one divides a
+# UTC day, so a window of whole days always starts and ends on a candle boundary.
 TIMEFRAMES: dict[str, pd.Timedelta] = {
-    "1d": pd.Timedelta(days=1),
-    "4h": pd.Timedelta(hours=4),
+    "15m": pd.Timedelta(minutes=15),
+    "30m": pd.Timedelta(minutes=30),
     "1h": pd.Timedelta(hours=1),
+    "2h": pd.Timedelta(hours=2),
+    "4h": pd.Timedelta(hours=4),
+    "6h": pd.Timedelta(hours=6),
+    "8h": pd.Timedelta(hours=8),
+    "12h": pd.Timedelta(hours=12),
+    "1d": pd.Timedelta(days=1),
 }
+# With allow_gaps, how far back load_candles may reach for warmup candles lost in gaps.
+MAX_WARMUP_EXTENSIONS = 5
 
 COLUMNS = ["open", "high", "low", "close", "volume"]
 DEFAULT_CACHE_DIR = Path("data")
@@ -51,6 +60,7 @@ def load_candles(
     cache_dir: Path = DEFAULT_CACHE_DIR,
     client: httpx.Client | None = None,
     now: datetime | None = None,
+    allow_gaps: bool = False,
 ) -> pd.DataFrame:
     """Return closed candles: ``warmup_bars`` candles before ``start`` plus start..end inclusive.
 
@@ -63,7 +73,10 @@ def load_candles(
 
     Raises ``DataError`` instead of returning fewer candles than requested: when the last
     candle is not closed yet, when there is not enough history for the warmup, or when a
-    candle is missing.
+    candle is missing. With ``allow_gaps`` a candle Binance never produced (an exchange
+    outage) is not an error: the candles around it are returned as they are, still exactly
+    ``warmup_bars`` of them before ``start``, and ``find_gaps`` lists the gaps. The first
+    and the last candle of the window must exist in either case.
     """
     step = _validate_args(symbol, timeframe, start, end, warmup_bars)
     now_ts = pd.Timestamp(now if now is not None else datetime.now(UTC))
@@ -81,16 +94,62 @@ def load_candles(
 
     path = Path(cache_dir) / f"{symbol}_{timeframe}.parquet"
     cached = pd.read_parquet(path) if path.exists() else _empty_frame()
+    found = -1
+    for _ in range(MAX_WARMUP_EXTENSIONS + 1):
+        cached = _fill_cache(cached, path, first, last, step, symbol, timeframe, now_ts, client)
+        before_start = int((cached.loc[first:last].index < window_start).sum())
+        if not allow_gaps or before_start >= warmup_bars or before_start == found:
+            break  # done, or nothing older exists (the listing date)
+        found = before_start
+        # Gaps ate some warmup candles: reach further back for the ones still missing.
+        first -= (warmup_bars - before_start) * step
+
+    if (
+        allow_gaps
+        and not cached.empty
+        and cached.index[0] < window_start
+        and window_start not in cached.index
+    ):
+        raise DataError(
+            f"{symbol} {timeframe}: the first window candle {_fmt(window_start)} is missing"
+        )
+    candles = cached.loc[first:last]
+    if allow_gaps:
+        # Keep exactly warmup_bars candles before the start (an extension may overshoot).
+        start_pos = int(candles.index.searchsorted(window_start))
+        candles = candles.iloc[max(start_pos - warmup_bars, 0) :]
+    _check_complete(
+        candles, symbol, timeframe, step, window_start, first, last, warmup_bars, allow_gaps
+    )
+    return candles.copy()
+
+
+def find_gaps(candles: pd.DataFrame, timeframe: str) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """Missing stretches as (last candle before, first candle after) pairs, oldest first."""
+    step = TIMEFRAMES[timeframe]
+    index = candles.index
+    return [(index[i], index[i + 1]) for i in np.flatnonzero((index[1:] - index[:-1]) != step)]
+
+
+def _fill_cache(
+    cached: pd.DataFrame,
+    path: Path,
+    first: pd.Timestamp,
+    last: pd.Timestamp,
+    step: pd.Timedelta,
+    symbol: str,
+    timeframe: str,
+    now: pd.Timestamp,
+    client: httpx.Client | None,
+) -> pd.DataFrame:
+    """Download what the cache lacks for first..last and save the merged cache."""
     missing = _missing_ranges(cached, first, last, step)
     if missing:
-        downloaded = _download(missing, symbol, timeframe, now_ts, client)
+        downloaded = _download(missing, symbol, timeframe, now, client)
         if any(not frame.empty for frame in downloaded):
             cached = _merge(cached, downloaded, symbol, timeframe)
             _save(cached, path)
-
-    candles = cached.loc[first:last]
-    _check_complete(candles, symbol, timeframe, step, window_start, first, last, warmup_bars)
-    return candles.copy()
+    return cached
 
 
 def candles_sha256(candles: pd.DataFrame) -> str:
@@ -233,6 +292,7 @@ def _check_complete(
     first: pd.Timestamp,
     last: pd.Timestamp,
     warmup_bars: int,
+    allow_gaps: bool,
 ) -> None:
     label = f"{symbol} {timeframe}"
     if candles.empty or candles.index[-1] < last:
@@ -242,12 +302,14 @@ def _check_complete(
             f"{label}: first available candle is {_fmt(candles.index[0])}, "
             f"after the start {_fmt(window_start)}"
         )
-    if candles.index[0] > first:
-        available = int((candles.index < window_start).sum())
+    available = int((candles.index < window_start).sum())
+    if available < warmup_bars or (not allow_gaps and candles.index[0] > first):
         raise DataError(
             f"{label}: only {available} candles before {_fmt(window_start)} available, "
             f"warmup_bars={warmup_bars} requested"
         )
+    if allow_gaps:
+        return
     gaps = np.flatnonzero((candles.index[1:] - candles.index[:-1]) != step)
     if gaps.size:
         shown = ", ".join(

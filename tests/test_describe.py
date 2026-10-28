@@ -146,6 +146,20 @@ def test_polish_number_format(value, text):
     assert _number(value) == text
 
 
+@pytest.mark.parametrize(
+    ("timeframe", "text"),
+    [
+        ("15m", "świece 15-minutowe"),
+        ("1h", "świece godzinowe"),
+        ("4h", "świece 4-godzinne"),
+        ("12h", "świece 12-godzinne"),
+    ],
+)
+def test_intraday_timeframes(timeframe, text):
+    first = describe_with(timeframe=timeframe, start="2026-01-01").splitlines()[0]
+    assert first == f"SOLUSDT, {text}, od 01.01.2026 do 23.10.2026, tylko pozycje długie."
+
+
 def test_every_allowed_name_has_a_polish_description():
     assert set(schema.TIMEFRAMES) <= set(TIMEFRAME_NAMES)
     assert set(schema.DIRECTIONS) <= set(DIRECTION_NAMES)
