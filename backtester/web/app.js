@@ -513,8 +513,9 @@ async function renderResult(runId) {
   }
   const result = run.result;
   const chartBox = el("div", { class: "chart" });
-  const gaps = gapsNotice(result.data_gaps || [], s.timeframe);
-  if (gaps) app.append(gaps);
+  for (const warning of [gapsNotice(result.data_gaps || [], s.timeframe), bothLevelsNotice(result.trades)]) {
+    if (warning) app.append(warning);
+  }
   app.append(
     metricCards(result.metrics, s.initial_capital),
     el("section", { class: "card" }, chartLegend(result), chartBox),
@@ -650,6 +651,25 @@ function drawChart(container, result, timeframe) {
   return chart;
 }
 
+const EXIT_REASONS = {
+  exit_signal: "sygnał wyjścia",
+  stop_loss: "stop loss",
+  take_profit: "take profit",
+  end_of_window: "koniec okresu",
+};
+const BOTH_LEVELS_HINT = "Świeca dotknęła i stop lossa, i take profitu; z samej świecy nie widać, "
+  + "który był pierwszy, więc przyjęto stop loss (ostrożniej).";
+
+// Trades whose exit candle reached both levels: rule 19 assumed the stop loss.
+function bothLevelsNotice(trades) {
+  const count = trades.filter((trade) => trade.both_levels_hit).length;
+  if (count === 0) return null;
+  return el("div", { class: "notice warn" },
+    el("strong", {}, `Stop loss i take profit w jednej świecy: ${count}. `),
+    "W tych transakcjach przyjęto stop loss, bo ze świecy nie widać, który poziom padł pierwszy. "
+      + "Rzeczywisty wynik może być lepszy; są oznaczone w tabeli transakcji.");
+}
+
 function tradesTable(trades, timeframe) {
   if (trades.length === 0) {
     return el("section", { class: "card" }, el("p", { class: "muted" }, "Brak transakcji w tym okresie."));
@@ -674,8 +694,10 @@ function tradesTable(trades, timeframe) {
     el("td", {}, moment(trade.exit_time, timeframe)),
     el("td", { class: "num" }, price.format(trade.exit_price)),
     el("td", { class: `num ${signClass(trade.return_pct)}` }, pct(trade.return_pct)),
-    el("td", { class: "muted" },
-      trade.exit_reason === "end_of_window" ? "koniec okresu" : "sygnał wyjścia")));
+    el("td", { class: "muted" }, EXIT_REASONS[trade.exit_reason] || trade.exit_reason,
+      trade.both_levels_hit
+        ? el("span", { class: "badge check", title: BOTH_LEVELS_HINT }, "stop i TP w 1 świecy")
+        : null)));
   return el("section", { class: "card" },
     el("h2", {}, "Transakcje"),
     el("p", { class: "muted small" }, "Kliknij wiersz, żeby zobaczyć transakcję na wykresie. Zwrot po kosztach.",

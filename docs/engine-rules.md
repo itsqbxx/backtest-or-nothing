@@ -7,8 +7,8 @@ Any change to a rule changes results, so it needs an explicit decision and an up
 ## Scope (Stage 1)
 
 - Long only, at most one open position.
-- Stop loss, take profit and `risk_pct` sizing arrive in Stage 4. Until then the engine rejects
-  strategies that use them (`NotImplementedError`) instead of ignoring them.
+- `risk_pct` sizing arrives in Stage 4 step 3. Until then the engine rejects strategies that
+  use it (`NotImplementedError`) instead of ignoring it.
 
 ## Execution
 
@@ -58,6 +58,20 @@ Any change to a rule changes results, so it needs an explicit decision and an up
 19. If both are hit within one candle, assume the stop loss was hit.
 20. If the price gaps through the level, the fill is at the candle open.
 
+How the engine applies them (decided with the user on 2026-10-28):
+
+- A level reached inside the candle fills exactly at the level price; costs are charged as
+  on every exit (decision 4), so slippage stays a cost, not a price move.
+- A candle that opens beyond a level fills at the open (rule 20). The open is the candle's
+  first price, so that level was reached first, even if the candle later reaches the other
+  one too; rule 19 applies only when the open is between the two levels.
+- A trade closed under rule 19 carries `both_levels_hit` and the result screen counts these
+  trades: the real order inside the candle is unknown (roadmap: resolve it on 1m candles).
+- A level exit happens during the candle, so it comes before an exit signal at the close.
+  It is the candle's one action (rule 2): no entry on that candle, even on a fresh signal.
+- The equity on that candle is the cash after the exit. The drawdown still uses closes only
+  (rule 15), not the low inside a candle.
+
 ## Decisions
 
 The rules above left these points open. They were decided with the user in Step 3 (Stage 1).
@@ -91,8 +105,8 @@ The rules above left these points open. They were decided with the user in Step 
     period longer than the warmup is an error.
 11. **Last candle.** No entry on the last window candle: it would be closed again on the same
     candle (rules 2 and 7).
-12. **Stage 4 (still open).** Stop loss and take profit are not checked on the entry candle,
-    because the entry fills at its close.
+12. **Entry candle.** Stop loss and take profit are not checked on the entry candle, because
+    the entry fills at its close.
 13. **Gaps in the data** (decided with the user on 2026-10-28). Binance has no candles for
     some exchange outages (e.g. BTCUSDT 2023-03-24 12:00–14:00 UTC on 1h). The engine works
     on the candles it gets, in order: the candles around a gap count as consecutive for the

@@ -44,6 +44,9 @@ Tick each item; anything that does not match is a bug.
       whole window on the chart, hours on the time axis and in the trade table.
 - [ ] BTCUSDT 1h, 2023-03-01 – 2023-04-30 shows the yellow **Luki w danych Binance (1)**
       notice: "24.03.2023 12:00 → 24.03.2023 14:00: brak 1 świecy".
+- [ ] With a 5 % stop loss and a 10 % take profit the trade table shows "stop loss" and
+      "take profit" exits; a trade whose candle reached both carries the
+      **stop i TP w 1 świecy** badge and the yellow notice above the metrics counts them.
 - [ ] Interval 15m on a 3-year window: the read-back shows the Polish limit error (105216
       candles, limit 50000) and the run button is blocked.
 

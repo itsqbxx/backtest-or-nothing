@@ -229,18 +229,112 @@ def test_rejects_candles_that_do_not_cover_the_window():
         run_backtest(strategy, candles.iloc[:-1])
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"stop_loss_pct": 5},
-        {"take_profit_pct": 10},
-        {"stop_loss_pct": 5, "sizing": {"type": "risk_pct", "value": 1}},
-    ],
-)
-def test_stage4_features_are_rejected_not_ignored(overrides):
-    strategy, candles = setup([50, 110], ABOVE_100, BELOW_90, **overrides)
+def test_risk_pct_sizing_is_rejected_not_ignored():
+    strategy, candles = setup(
+        [50, 110], ABOVE_100, BELOW_90, stop_loss_pct=5, sizing={"type": "risk_pct", "value": 1}
+    )
     with pytest.raises(NotImplementedError, match="Stage 4"):
         run_backtest(strategy, candles)
+
+
+# Stop loss and take profit (docs/engine-rules.md, rules 18-20 and decision 12). In these
+# tests the entry is at the close of window candle 1 (110), so a 5 % stop is at 104.5 and a
+# 10 % take profit at 121; all costs are 0 and the whole equity (100 000) is invested.
+
+
+def with_bars(candles: pd.DataFrame, bars: dict[int, tuple[float, float, float]]) -> pd.DataFrame:
+    """Set (open, high, low) of window candles by their position in the window."""
+    candles = candles.copy()
+    for i, (open_, high, low) in bars.items():
+        candles.loc[day(i), ["open", "high", "low"]] = [open_, high, low]
+    return candles
+
+
+def run_levels(closes, bars, exit=BELOW_90, **levels):
+    strategy, candles = setup(closes, ABOVE_100, exit, **levels)
+    return run_backtest(strategy, with_bars(candles, bars))
+
+
+UNITS = 100000 / 110
+
+
+@pytest.mark.parametrize(
+    ("bar", "reason", "price", "both"),
+    [
+        ((110, 111, 100), "stop_loss", 104.5, False),  # low reaches the stop
+        ((100, 102, 98), "stop_loss", 100, False),  # opens below the stop: fills at the open
+        ((112, 125, 111), "take_profit", 121, False),  # high reaches the take profit
+        ((130, 131, 125), "take_profit", 130, False),  # opens above it: fills at the open
+        ((110, 125, 100), "stop_loss", 104.5, True),  # both inside the candle: the stop
+        ((130, 131, 100), "take_profit", 130, False),  # opens above the take profit: it came first
+        ((100, 125, 99), "stop_loss", 100, False),  # opens below the stop: it came first
+    ],
+)
+def test_stop_loss_and_take_profit_fills(bar, reason, price, both):
+    result = run_levels([50, 110, 108, 108], {2: bar}, stop_loss_pct=5, take_profit_pct=10)
+
+    (trade,) = result.trades
+    assert (trade.exit_time, trade.exit_reason) == (day(2), reason)
+    assert trade.exit_price == pytest.approx(price)
+    assert trade.both_levels_hit is both
+    assert result.final_equity == pytest.approx(UNITS * price)
+    # The equity on the exit candle is the cash after the exit, not the value at the close.
+    assert result.equity.iloc[2] == pytest.approx(UNITS * price)
+
+
+def test_only_the_level_that_is_set_counts():
+    result = run_levels([50, 110, 108, 108], {2: (110, 125, 100)}, take_profit_pct=10)
+    (trade,) = result.trades
+    assert (trade.exit_reason, trade.exit_price, trade.both_levels_hit) == (
+        "take_profit", pytest.approx(121), False
+    )
+
+
+def test_levels_are_not_checked_on_the_entry_candle():
+    bars = {1: (60, 130, 40)}
+    result = run_levels([50, 110, 108, 108], bars, stop_loss_pct=5, take_profit_pct=10)
+    (trade,) = result.trades
+    assert trade.exit_reason == "end_of_window"
+
+
+def test_stop_loss_comes_before_an_exit_signal_on_the_same_candle():
+    result = run_levels([50, 110, 80, 80], {2: (110, 110, 80)}, stop_loss_pct=5)
+    (trade,) = result.trades
+    assert (trade.exit_reason, trade.exit_price) == ("stop_loss", pytest.approx(104.5))
+
+
+def test_no_entry_on_the_candle_of_a_level_exit():
+    # Stop at 88. Candle 3 hits it and closes at 105: a fresh entry signal (95 -> 105), but
+    # the stop was the candle's one action; candle 4 is no fresh signal any more.
+    result = run_levels([50, 110, 95, 105, 106], {3: (95, 105, 85)}, stop_loss_pct=20)
+    (trade,) = result.trades
+    assert (trade.exit_time, trade.exit_reason) == (day(3), "stop_loss")
+
+
+def test_stop_loss_alone_can_be_the_only_exit():
+    result = run_levels([50, 110, 120, 106], {3: (110, 110, 100)}, exit=[], stop_loss_pct=5)
+    (trade,) = result.trades
+    assert (trade.exit_reason, trade.exit_price) == ("stop_loss", pytest.approx(104.5))
+
+
+def test_level_exit_costs_use_the_entry_notional():
+    strategy, candles = setup(
+        [50, 110, 108, 108], ABOVE_100, BELOW_90, stop_loss_pct=5,
+        costs={"fee_pct": 0.05, "slippage_pct": 0.02},
+    )
+    result = run_backtest(strategy, with_bars(candles, {2: (110, 111, 100)}))
+
+    c = 0.0007
+    notional = 100000 / (1 + c)
+    (trade,) = result.trades
+    assert trade.exit_cost == pytest.approx(notional * c)
+    assert result.final_equity == pytest.approx(notional / 110 * 104.5 - notional * c)
+
+
+def test_missing_low_is_an_error_when_levels_are_used():
+    strategy, candles = setup([50, 110, 108], ABOVE_100, BELOW_90, stop_loss_pct=5)
+    with pytest.raises(ValueError, match="'low' column"):
+        run_backtest(strategy, candles.drop(columns="low"))
 
 
 def test_result_has_the_used_indicators_over_the_window():

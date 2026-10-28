@@ -38,7 +38,10 @@ class Trade:
     exit_cost: float
     pnl: float  # net of both costs
     return_pct: float  # pnl relative to the cash spent on the entry, costs included
-    exit_reason: str  # "exit_signal" or "end_of_window"
+    exit_reason: str  # "exit_signal", "stop_loss", "take_profit" or "end_of_window"
+    # The exit candle reached both the stop loss and the take profit, and its open did not
+    # show which came first: rule 19 assumed the stop. Lower-timeframe candles could tell.
+    both_levels_hit: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,8 @@ class _Position:
     units: float
     notional: float  # position value at entry, without costs
     entry_cost: float
+    stop_price: float | None
+    take_profit_price: float | None
 
 
 def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
@@ -73,6 +78,11 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
     _reject_unsupported(strategy)
     close = _close_series(candles)
     first, stop = _window_positions(close.index, strategy)
+    uses_levels = strategy.stop_loss_pct is not None or strategy.take_profit_pct is not None
+    opens, highs, lows = (
+        _price_column(candles, name, first, stop) if uses_levels else None
+        for name in ("open", "high", "low")
+    )
 
     cache: dict[tuple[str, int | None], pd.Series] = {}
     entry_state = np.logical_and.reduce(
@@ -93,9 +103,9 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
     trades: list[Trade] = []
     equity = np.empty(stop - first)
 
-    def close_position(pos: int, reason: str) -> None:
+    def close_position(pos: int, reason: str, price: float, both_levels_hit: bool = False) -> None:
         nonlocal cash, position
-        proceeds = position.units * closes[pos]
+        proceeds = position.units * price
         # The exit cost is charged on the entry notional, not on the proceeds, to match
         # TextToQuant (docs/engine-rules.md, decision 4).
         exit_cost = position.notional * cost_rate
@@ -107,13 +117,14 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
                 entry_time=times[position.entry_pos],
                 entry_price=position.entry_price,
                 exit_time=times[pos],
-                exit_price=float(closes[pos]),
+                exit_price=float(price),
                 units=position.units,
                 entry_cost=position.entry_cost,
                 exit_cost=exit_cost,
                 pnl=pnl,
                 return_pct=pnl / spent * 100.0,
                 exit_reason=reason,
+                both_levels_hit=both_levels_hit,
             )
         )
         position = None
@@ -125,24 +136,37 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
         entry_signal = bool(entry_state[pos] and not entry_state[pos - 1] and not is_first)
         exit_signal = bool(exit_state[pos])
 
+        # Stop loss and take profit act during the candle, before its close (rules 18-20);
+        # never on the entry candle, whose close is the entry itself (decision 12). A level
+        # exit is the candle's one action, so signals on that candle are ignored.
+        if position is not None and uses_levels:
+            level_exit = _level_exit(position, opens[pos], highs[pos], lows[pos])
+            if level_exit is not None:
+                close_position(pos, *level_exit)
+                equity[pos - first] = cash
+                continue
+
         if position is None:
             if entry_signal and not exit_signal and not is_last:
                 allocation = cash * allocation_rate
                 notional = allocation / (1.0 + cost_rate)
                 entry_cost = notional * cost_rate
                 cash -= notional + entry_cost
+                entry_price = float(closes[pos])
                 position = _Position(
                     entry_pos=pos,
-                    entry_price=float(closes[pos]),
-                    units=notional / closes[pos],
+                    entry_price=entry_price,
+                    units=notional / entry_price,
                     notional=notional,
                     entry_cost=entry_cost,
+                    stop_price=_level(entry_price, strategy.stop_loss_pct, -1),
+                    take_profit_price=_level(entry_price, strategy.take_profit_pct, +1),
                 )
         elif exit_signal and not entry_signal:
-            close_position(pos, "exit_signal")
+            close_position(pos, "exit_signal", closes[pos])
 
         if is_last and position is not None:
-            close_position(pos, "end_of_window")
+            close_position(pos, "end_of_window", closes[pos])
 
         equity[pos - first] = cash + (position.units * closes[pos] if position else 0.0)
 
@@ -164,11 +188,35 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
     )
 
 
+def _level(entry_price: float, pct: float | None, side: int) -> float | None:
+    """Stop loss (side -1) or take profit (side +1) price, ``pct`` percent from the entry."""
+    return None if pct is None else entry_price * (1.0 + side * pct / 100.0)
+
+
+def _level_exit(
+    position: _Position, open_: float, high: float, low: float
+) -> tuple[str, float, bool] | None:
+    """(reason, fill price, both levels hit) when the candle reaches a level, else None.
+
+    A level the candle opens beyond fills at the open (rule 20); the open is the first price
+    of the candle, so that level was reached first. Otherwise a reached level fills exactly
+    at its price, and when both are reached the stop is assumed (rule 19) and flagged.
+    """
+    stop, take = position.stop_price, position.take_profit_price
+    if stop is not None and open_ <= stop:
+        return "stop_loss", float(open_), False
+    if take is not None and open_ >= take:
+        return "take_profit", float(open_), False
+    stop_hit = stop is not None and bool(low <= stop)
+    take_hit = take is not None and bool(high >= take)
+    if stop_hit:
+        return "stop_loss", stop, take_hit
+    if take_hit:
+        return "take_profit", take, False
+    return None
+
+
 def _reject_unsupported(strategy: Strategy) -> None:
-    if strategy.stop_loss_pct is not None:
-        raise NotImplementedError("stop_loss_pct is a Stage 4 feature and is not supported yet")
-    if strategy.take_profit_pct is not None:
-        raise NotImplementedError("take_profit_pct is a Stage 4 feature and is not supported yet")
     if strategy.sizing.type != "equity_pct":
         raise NotImplementedError(
             f"sizing type {strategy.sizing.type!r} is a Stage 4 feature and is not supported yet"
@@ -187,6 +235,17 @@ def _close_series(candles: pd.DataFrame) -> pd.Series:
     if close.isna().any():
         raise ValueError(f"close is missing on {close.index[close.isna()][0]}")
     return close
+
+
+def _price_column(candles: pd.DataFrame, name: str, first: int, stop: int) -> np.ndarray:
+    """Open, high or low prices, needed by stop loss and take profit."""
+    if name not in candles.columns:
+        raise ValueError(f"candles need a {name!r} column for stop loss and take profit")
+    values = candles[name].astype("float64")
+    window = values.iloc[first:stop]
+    if window.isna().any():
+        raise ValueError(f"{name} is missing on {window.index[window.isna()][0]}")
+    return values.to_numpy()
 
 
 def _window_positions(index: pd.DatetimeIndex, strategy: Strategy) -> tuple[int, int]:

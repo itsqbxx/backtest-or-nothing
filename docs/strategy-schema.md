@@ -142,5 +142,5 @@ Additional checks:
   `sma`/`ema`/`rsi` require `period`; explicit `null` is rejected.
 - JSON text with duplicate keys is rejected.
 
-A valid strategy can still be refused by the engine: stop loss, take profit and `risk_pct`
-sizing are rejected until Stage 4.
+A valid strategy can still be refused by the engine: `risk_pct` sizing is rejected until
+Stage 4 step 3.

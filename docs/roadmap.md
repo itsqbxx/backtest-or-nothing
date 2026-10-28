@@ -204,8 +204,12 @@ Planned after the private MVP; the portal will become public.
 - Engine: stop loss and take profit (checked on candle low / high, stop first when both hit,
   open price on gaps), `risk_pct` sizing. Decide the BTC reference tolerances first, then
   enable the BTC reference test.
-- 4h and 1h timeframes, with a policy for Binance data gaps.
-- Multiple assets.
+- Timeframes from 15m to 1d (done 2026-10-28): at most 50 000 candles per window; Binance
+  data gaps are allowed and reported with every result (engine decision 13).
+- Trades whose exit candle reached both the stop loss and the take profit are flagged
+  (`both_levels_hit`) and counted on the result screen; rule 19 assumes the stop.
+- Multiple assets: moved to Stage 5 (decided with the user on 2026-10-28), since it changes
+  the portfolio model.
 - Frontend: stop / take-profit levels on the chart, timeframe and asset selection.
 
 ## Stage 5: robustness
@@ -214,6 +218,13 @@ Planned after the private MVP; the portal will become public.
 - Parameter search running in the background: a worker process and a job table, with progress
   in the frontend.
 - Warnings (e.g. too few trades).
+- Multiple assets (moved from Stage 4).
+- Resolve "both levels in one candle" on 1m candles (asked by the user on 2026-10-28): for
+  each flagged trade, load the 1m candles of that one exit candle and take the level reached
+  first; if both fall in the same minute, still assume the stop. Only flagged candles are
+  downloaded, so a few requests per run. Open points: this changes rule 19 and the results
+  stop matching TextToQuant, so it needs the user's decision (perhaps as an option); the
+  engine must stay pure, so the API loads those candles and passes them in.
 
 ## Stage 6: optional
 
