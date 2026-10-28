@@ -224,4 +224,10 @@ details[open] > summary { margin-bottom: 8px; }
 @media (max-width: 600px) {
   main { padding: 16px 12px; }
   .topbar { flex-wrap: wrap; }
+  /* Columns that can go on a phone; the run itself shows them. */
+  th.wide, td.wide { display: none; }
+  th, td { padding: 6px; }
+  td.when { white-space: normal; }
+  .metrics { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .metric { padding: 10px 12px; }
 }

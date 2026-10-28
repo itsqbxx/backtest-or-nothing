@@ -7,7 +7,7 @@ follow all of them.
 
 "backtester": the user describes a trading strategy in words, it becomes strict JSON, and a
 deterministic Python engine backtests it on real Binance data. A web application with an
-interactive chart comes later.
+interactive chart (Stage 3B, `backtester/web/`, Polish user interface).
 
 ## Working rules
 

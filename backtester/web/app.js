@@ -57,7 +57,56 @@ function notice(kind, title, items) {
   if (!items || items.length === 0) return null;
   return el("div", { class: `notice ${kind}` },
     el("strong", {}, title),
-    el("ul", {}, items.map((item) => el("li", {}, item))));
+    el("ul", {}, items.map((item) => el("li", {}, toPolish(item)))));
+}
+
+// The API speaks English (like the code and the CLI); the page shows its messages in Polish.
+// A message no pattern knows is shown as it is, never hidden.
+const POLISH = [
+  [/unknown indicator '(\w+)'; allowed: /g, "nieznany wskaźnik '$1'; dozwolone: "],
+  [/unknown operator '(\w+)'; allowed: /g, "nieznany operator '$1'; dozwolone: "],
+  [/unknown sizing type '(\w+)'; allowed: /g, "nieznany typ wielkości pozycji '$1'; dozwolone: "],
+  [/unsupported timeframe '(\w+)'; allowed: /g, "nieobsługiwany interwał '$1'; dozwolone: "],
+  [/unsupported direction '(\w+)'; allowed: /g, "nieobsługiwany kierunek '$1'; dozwolone: "],
+  [/an operand needs exactly one of 'ind' or 'value'/g, "operand musi mieć dokładnie jedno z: 'ind' albo 'value'"],
+  [/a constant 'value' takes no 'period'/g, "stała 'value' nie ma okresu 'period'"],
+  [/'close' takes no 'period'/g, "'close' nie ma okresu 'period'"],
+  [/'(\w+)' requires 'period' \(an integer >= 1\)/g, "'$1' wymaga okresu 'period' (liczba całkowita >= 1)"],
+  [/'(\w+)' must not be null/g, "'$1' nie może być null"],
+  [/equity_pct value must be at most 100, got ([\d.]+)/g, "% kapitału może wynosić najwyżej 100, a jest $1"],
+  [/asset must be a Binance symbol in upper case, e\.g\. 'SOLUSDT'; got /g,
+    "symbol musi być symbolem Binance wielkimi literami, np. 'SOLUSDT'; jest "],
+  [/must be a date written as 'YYYY-MM-DD', got /g, "data musi mieć postać 'RRRR-MM-DD'; jest "],
+  [/start ([\d-]+) must be before end ([\d-]+)/g, "początek $1 musi być przed końcem $2"],
+  [/entry must contain at least one condition/g, "wejście musi mieć co najmniej jeden warunek"],
+  [/exit must contain at least one condition unless stop_loss_pct is set/g,
+    "wyjście musi mieć co najmniej jeden warunek, chyba że ustawiono stop loss"],
+  [/sizing type 'risk_pct' requires stop_loss_pct/g, "wielkość pozycji '% ryzyka' wymaga stop lossa"],
+  [/(stop_loss_pct|take_profit_pct|sizing type '\w+') is a Stage 4 feature and is not supported yet/g,
+    "$1: ta funkcja pojawi się w Etapie 4 i nie jest jeszcze obsługiwana"],
+  [/the window has (\d+) days; the limit is (\d+) days/g, "okres ma $1 dni; limit to $2 dni"],
+  [/is not closed yet \(closes at (.+?)\); choose an earlier end date/g,
+    "nie jest jeszcze zamknięta (zamknie się $1); wybierz wcześniejszą datę końca"],
+  [/first available candle is (.+?), after the start (.+)/g,
+    "pierwsza dostępna świeca to $1, czyli po początku okresu $2"],
+  [/Binance is unavailable: /g, "Binance jest niedostępny: "],
+  [/no DeepSeek API key: set the DEEPSEEK_API_KEY environment variable/g,
+    "brak klucza API DeepSeek: ustaw zmienną środowiskową DEEPSEEK_API_KEY"],
+  [/the model returned an empty answer; try again or rephrase the text/g,
+    "model zwrócił pustą odpowiedź; spróbuj ponownie albo przeformułuj opis"],
+  [/DeepSeek API (error|request failed)/g, "błąd API DeepSeek"],
+  [/run (\d+) not found/g, "nie ma uruchomienia nr $1"],
+  [/Field required/g, "pole wymagane"],
+  [/Input should be greater than or equal to ([\d.]+)/g, "wartość musi być >= $1"],
+  [/Input should be greater than ([\d.]+)/g, "wartość musi być > $1"],
+  [/Input should be less than ([\d.]+)/g, "wartość musi być < $1"],
+  [/Input should be a valid (number|integer)/g, "to musi być liczba"],
+  [/Input should be a valid string/g, "to musi być tekst"],
+  [/Extra inputs are not permitted/g, "nieznane pole"],
+];
+
+function toPolish(message) {
+  return POLISH.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), message);
 }
 
 // ---------------------------------------------------------------- strategy screen
@@ -282,7 +331,7 @@ function fieldView(field) {
       missing ? el("span", { class: "badge missing" }, "brak") : null,
       !missing && fromSettings ? el("span", { class: "badge check" }, "sprawdź") : null),
     input,
-    errors.map((error) => el("div", { class: "field-error" }, error)));
+    errors.map((error) => el("div", { class: "field-error" }, toPolish(error))));
 }
 
 function jsonCard() {
@@ -551,8 +600,9 @@ async function renderHistory(pageParam) {
     el("div", { class: "table-wrap" },
       el("table", {},
         el("thead", {}, el("tr", {},
-          [["#"], ["Uruchomiono"], ["Symbol"], ["Okres"], ["Zwrot", "num"], ["Transakcje", "num"],
-            ["Status"]].map(([h, className]) => el("th", { class: className }, h)))),
+          [["#"], ["Uruchomiono"], ["Symbol"], ["Okres", "wide"], ["Zwrot", "num"],
+            ["Transakcje", "num wide"], ["Status"]]
+            .map(([h, className]) => el("th", { class: className }, h)))),
         el("tbody", {}, data.runs.map(historyRow)))),
     el("div", { class: "actions pager" },
       el("button", {
@@ -572,16 +622,16 @@ function historyRow(run) {
   const metrics = run.summary;
   return el("tr", {
     class: "clickable",
-    title: run.status === "ok" ? "Pokaż wynik" : run.error,
+    title: run.status === "ok" ? "Pokaż wynik" : toPolish(run.error),
     onclick: () => { window.location.hash = `#/wynik/${run.id}`; },
   },
     el("td", {}, String(run.id)),
-    el("td", {}, new Date(run.created_at).toLocaleString("pl-PL")),
+    el("td", { class: "when" }, new Date(run.created_at).toLocaleString("pl-PL")),
     el("td", {}, s.asset ?? "?"),
-    el("td", {}, `${s.start} – ${s.end}`),
+    el("td", { class: "wide" }, `${s.start} – ${s.end}`),
     el("td", { class: `num ${metrics ? signClass(metrics.total_return_pct) : ""}` },
       metrics ? pct(metrics.total_return_pct) : "–"),
-    el("td", { class: "num" }, metrics ? String(metrics.num_trades) : "–"),
+    el("td", { class: "num wide" }, metrics ? String(metrics.num_trades) : "–"),
     el("td", {}, run.status === "ok"
       ? el("span", { class: "muted" }, "OK")
       : el("span", { class: "badge missing" }, "błąd")));

@@ -1,12 +1,14 @@
 # Backtest or Nothing
 
 Describe a trading strategy in words, turn it into strict JSON, and backtest it with a
-deterministic Python engine on real Binance candles. A web application with an interactive
-chart comes later (see the [roadmap](docs/roadmap.md)).
+deterministic Python engine on real Binance candles, in a Polish web application with an
+interactive chart.
 
 **Status:** Stage 0 (data), Stage 1 (engine, long only, `1d`), Stage 2 (Polish read-back,
-translation of a strategy text by a language model) and Stage 3A (HTTP API with run history)
-work; the engine reproduces the SOL reference result. The web frontend is next. Stop loss, take profit and risk sizing come in Stage 4.
+translation of a strategy text by a language model), Stage 3A (HTTP API with run history) and
+Stage 3B (web app) work; the engine reproduces the SOL reference result. Deployment on a
+server is next; stop loss, take profit and risk sizing come in Stage 4 (see the
+[roadmap](docs/roadmap.md)).
 
 ## How it works
 
@@ -86,15 +88,17 @@ field taken from it, the model's assumptions (e.g. `SOL` read as `SOLUSDT`) and 
 read-back to check. If the text asks for something the format cannot express (e.g. MACD) or
 fields are still missing, nothing is written. Exit code 2: invalid input; 1: API error.
 
-### HTTP API
+### Web app and HTTP API
 
 ```bash
 python -m backtester serve              # http://127.0.0.1:8000, this computer only
 python -m backtester serve --port 9000
 ```
 
-Open `http://127.0.0.1:8000/docs` for an interactive page that lists every endpoint and can
-send requests. Run history is stored in `data/runs.sqlite3`; `/api/parse` fills the settings
+Open `http://127.0.0.1:8000` for the web app (Polish): describe a strategy, check the
+read-back and the settings, run it, and see the chart, the metrics, the trades and the run
+history. Open `http://127.0.0.1:8000/docs` for an interactive page that lists every endpoint
+and can send requests. Run history is stored in `data/runs.sqlite3`; `/api/parse` fills the settings
 a text leaves out from `examples/settings/base.json` and lists every field it filled.
 
 | Endpoint | Input | Output |
@@ -119,14 +123,18 @@ pytest -q -m llm --run-llm    # real DeepSeek API (paid, needs DEEPSEEK_API_KEY)
 ruff check .
 ```
 
+The web app has no automated browser tests; [docs/manual-test.md](docs/manual-test.md) is the
+checklist to go through before merging a frontend change.
+
 ## Layout
 
 ```
 backtester/      package: data, schema, indicators, engine, metrics, describe, translate,
                  storage (run history), api (FastAPI), cli
+backtester/web/  the web app: index.html, app.js, style.css, vendored lightweight-charts
 examples/        example strategies (JSON); examples/settings/ holds --base settings files
 scripts/         record_deepseek_answers.py (re-records the model answers used by the tests)
 tests/           tests, golden_results.json (reference numbers), fixtures/ (recorded answers)
-docs/            strategy schema, engine rules, roadmap
+docs/            strategy schema, engine rules, roadmap, manual test checklist
 data/            Parquet candle cache and runs.sqlite3 run history (git-ignored)
 ```

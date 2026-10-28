@@ -12,8 +12,8 @@ understood, and sees a deterministic backtest on real Binance data on an interac
 | 2A | Polish read-back of a strategy (no AI) | done | yes |
 | 2B | Language-model translator: strategy text → strategy JSON | done | yes |
 | 3A | Backend: FastAPI, run history in SQLite | done | yes |
-| 3B | Frontend: strategy screen, chart, results, history | next | yes |
-| 3C | Deployment: Docker, server, domain, HTTPS, CI | planned | yes |
+| 3B | Frontend: strategy screen, chart, results, history | done | yes |
+| 3C | Deployment: Docker, server, domain, HTTPS, CI | next | yes |
 | 3D | Public launch: accounts, limits, legal pages | planned | only if the portal is public |
 | 4 | Stop loss, take profit, risk sizing, 4h / 1h, more assets | planned | no |
 | 5 | Robustness: train/test, walk-forward, parameter search | planned | no |
@@ -103,7 +103,15 @@ Endpoints:
 - Tests with FastAPI's test client, offline (fake data, recorded model answers).
 - New dependencies: `fastapi`, `uvicorn` (the DeepSeek API is called with `httpx`, no SDK).
 
-## Stage 3B: frontend
+## Stage 3B: frontend (done)
+
+Implemented in `backtester/web/` (plain JavaScript single-page app with hash routes,
+lightweight-charts 5.2.1 vendored). Decided 2026-10-27/28: the form edits only the settings
+(the rules come from the text or from "Edytuj JSON"); "Uruchom ponownie" stores a new run;
+a run started after a hand-edited JSON stores no input text (the text no longer describes
+it); the API stays in English and the page translates known messages to Polish (an unknown
+message is shown as it is). Checked by `docs/manual-test.md`. Comparing two runs moves to
+later. The plan as written before implementation:
 
 - Static HTML / CSS / JavaScript served by FastAPI, no build step at first.
   TradingView lightweight-charts (pinned version, served locally).

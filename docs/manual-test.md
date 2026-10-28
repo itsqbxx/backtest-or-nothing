@@ -1,0 +1,50 @@
+# Manual test checklist (web app)
+
+Run it before merging a frontend change. Start the server with
+`python -m backtester serve` and open `http://127.0.0.1:8000`. The translation step needs
+`DEEPSEEK_API_KEY` (a paid call); every other step works without it.
+
+Tick each item; anything that does not match is a bug.
+
+## Strategy screen
+
+- [ ] Type "Kupuj SOL, gdy SMA 15 jest powyżej SMA 30, sprzedawaj, gdy jest poniżej." and
+      press **Przetłumacz**. The button shows that it is busy; the read-back appears.
+- [ ] Fields the text did not mention carry the **sprawdź** badge; the timeframe, dates,
+      costs, sizing and capital come from the server settings.
+- [ ] Change a field (e.g. the start date): its badge disappears and the read-back updates.
+- [ ] Set the start after the end: a Polish error appears under the field and **Zatwierdź i
+      uruchom** is blocked.
+- [ ] Type "Kupuj BTC, gdy MACD przetnie linię sygnału": the unsupported part is listed and
+      the run is blocked.
+- [ ] **Edytuj JSON**: change `"period": 15` to `10` and press **Zastosuj JSON**: the
+      read-back shows SMA(10). Invalid JSON gives a readable Polish error.
+- [ ] **…albo wklej gotowy JSON strategii** (empty screen): paste
+      `examples/sol_sma15_sma30.json`; the read-back appears without a model call.
+
+## Result screen
+
+- [ ] **Zatwierdź i uruchom** on `examples/sol_sma15_sma30.json` opens `#/wynik/<id>` with
+      +364,17 %, buy & hold +240,90 %, max drawdown −29,81 %, 15 trades (the reference numbers).
+- [ ] The chart shows candles, SMA(15) and SMA(30), buy / sell markers and the equity pane on
+      the same time axis; the numbers on the price axis use Polish formatting.
+- [ ] Clicking a trade row moves the chart to that trade.
+- [ ] **Uruchom ponownie** creates a new run with the same numbers.
+- [ ] **Otwórz w edytorze** brings the strategy and its text back to the strategy screen.
+- [ ] `#/wynik/999999` shows "nie ma uruchomienia nr 999999".
+
+## History screen
+
+- [ ] Runs are listed newest first; a failed run has the red **błąd** badge and its reason
+      appears on hover.
+- [ ] With more than 20 runs, **Starsze →** / **← Nowsze** page through them, and the browser
+      back button returns to the previous page.
+- [ ] Clicking a row opens its result; a failed run shows its Polish error message.
+
+## Everywhere
+
+- [ ] Light and dark system theme both stay readable.
+- [ ] Phone width (about 390 px, browser developer tools): no sideways scrolling of the page;
+      metric cards in two columns; the history table hides the period and trade count.
+- [ ] The footer shows the "not investment advice" note and the TradingView attribution.
+- [ ] The browser console shows no errors.
