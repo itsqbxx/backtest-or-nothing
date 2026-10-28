@@ -1,0 +1,47 @@
+# The private MVP on the home server: the app behind Caddy, which asks for a password.
+#
+#   docker compose -f deploy/compose.yaml up -d --build      (from the repository root)
+#
+# deploy/.env (not in git, see deploy/.env.example) sets the addresses and the port. Secrets
+# live outside the repository in ~/.config/backtest-or-nothing/ (deploy/setup-secrets.sh).
+name: backtest-or-nothing
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  app:
+    build: ..
+    image: backtest-or-nothing:local
+    restart: unless-stopped
+    env_file: ${HOME}/.config/backtest-or-nothing/app.env
+    volumes:
+      - app-data:/app/data
+    logging: *logging
+    # No ports: only Caddy reaches the app, on the internal network.
+
+  caddy:
+    image: caddy:2.11.7-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    env_file: ${HOME}/.config/backtest-or-nothing/caddy.env
+    # Docker bypasses ufw, so the site is published only on these two addresses (home network
+    # and Tailscale), never on 0.0.0.0.
+    ports:
+      - "${LAN_IP:?set LAN_IP in deploy/.env}:${PORT:?set PORT in deploy/.env}:8090"
+      - "${TAILSCALE_IP:?set TAILSCALE_IP in deploy/.env}:${PORT}:8090"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging: *logging
+
+volumes:
+  app-data:     # runs.sqlite3 (run history) and the Parquet candle cache
+  caddy-data:
+  caddy-config:
