@@ -35,8 +35,12 @@ interactive chart (Stage 3B, `backtester/web/`, Polish user interface).
   (DeepSeek, from Stage 2B).
 - `backtester/pipeline.py` runs the engine around the 1m candles of rule 19; its network
   access goes through `data.py`.
+- `backtester/search.py` (Stage 5): the parameter search, no network or file I/O; 1m
+  candles come through a loader it is given. The API runs searches on one background
+  thread, one at a time; progress and results live in the `searches` table.
 - File I/O lives in `data.py` (Parquet cache), `cli.py` (reading strategy files) and, from
-  Stage 3A, `storage.py` (SQLite run history) and `api.py` (FastAPI server, settings file).
+  Stage 3A, `storage.py` (SQLite run and search history) and `api.py` (FastAPI server,
+  settings file).
 - From Stage 2 a language model translates the strategy text (any language) into strategy
   JSON. It only produces
   JSON in front of the pipeline: every JSON goes through `schema.py` and the Polish read-back
@@ -60,6 +64,7 @@ py -m venv .venv
 .venv\Scripts\python -m ruff check .
 .venv\Scripts\python -m backtester describe examples/sol_sma15_sma30.json
 .venv\Scripts\python -m backtester run examples/sol_sma15_sma30.json
+.venv\Scripts\python -m backtester search examples/searches/sol_sma.json
 .venv\Scripts\python -m backtester translate "opis strategii" --base examples/settings/base.json
 .venv\Scripts\python -m pytest -q -m llm --run-llm
 .venv\Scripts\python -m backtester serve        # API on http://127.0.0.1:8000 (/docs)
@@ -202,5 +207,6 @@ Stored in [tests/golden_results.json](tests/golden_results.json), checked by
 - 4 stops / take profit / risk sizing / 15m-1d intervals (done); 5 robustness (below);
   6 optional market scanner, alerts.
 - Stage 5 order (2026-10-29): 1m resolution of rule 19 (done), parameter search with a
-  train/test split (background job in the server process), walk-forward, multiple assets.
+  train/test split (done; background job in the server process), walk-forward, multiple
+  assets.
   Warnings were dropped.

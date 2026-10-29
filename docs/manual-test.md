@@ -45,8 +45,13 @@ Tick each item; anything that does not match is a bug.
 - [ ] BTCUSDT 1h, 2023-03-01 – 2023-04-30 shows the yellow **Luki w danych Binance (1)**
       notice: "24.03.2023 12:00 → 24.03.2023 14:00: brak 1 świecy".
 - [ ] With a 5 % stop loss and a 10 % take profit the trade table shows "stop loss" and
-      "take profit" exits; a trade whose candle reached both carries the
-      **stop i TP w 1 świecy** badge and the yellow notice above the metrics counts them.
+      "take profit" exits.
+- [ ] SOLUSDT 4h, 2023-10-24 – 2026-10-23, SMA15/SMA30, `risk_pct` 1, stop 2 %, take profit
+      4 %: return −11,82 %; the notice above the metrics reads "Stop loss i take profit w jednej
+      świecy: 5. Rozstrzygnięto na świecach 1m: 5 (najpierw take profit: 1, najpierw stop
+      loss: 4)" and gives −14,41 % with the stop always assumed; the trade table shows the
+      green badges "najpierw stop o 14:15 (1m)" (exit 2.03.2025 12:00) and "najpierw TP o
+      20:16 (1m)" (exit 2.04.2025 20:00).
 - [ ] The chart shows each trade's stop loss (red) and take profit (green) as dashed horizontal
       lines from its entry to its exit, never joined across trades; the legend names them.
 - [ ] Sizing **% ryzyka** with value 2 and stop loss 1: the read-back shows "ryzyko 2% przy
@@ -54,6 +59,23 @@ Tick each item; anything that does not match is a bug.
       is blocked. With stop loss 5 it reads "(pozycja 40% kapitału przy stopie 5%)".
 - [ ] Interval 15m on a 3-year window: the read-back shows the Polish limit error (105216
       candles, limit 50000) and the run button is blocked.
+
+- [ ] **Przeszukaj parametry** opens the search form with one row per parameter, named like
+      "SMA (było 15)", each with from / to / step set to the current value.
+
+## Parameter search
+
+- [ ] From the SOL SMA15/SMA30 result: SMA (było 15) 5–30 step 5, SMA (było 30) 20–60 step
+      10 shows "Kombinacji: 30 (limit 5000)"; a step of 0 marks the row red and disables
+      **Start**; 1–100 step 1 on both shows the limit in red.
+- [ ] With **Podziel okres** checked the date is about 70 % into the window and can be
+      changed; **Start** opens `#/przeszukanie/<id>` with a progress bar, then the result.
+- [ ] The result shows the best combination with Trening and Test rows, a heatmap (best cell
+      framed) and the table of every combination; clicking a column header sorts it.
+- [ ] **Backtest** on the 15 / 30 row opens a normal result with +364,17 % (the reference)
+      and the text "Przeszukanie #<id>: SMA (było 15) = 15, SMA (było 30) = 30".
+- [ ] **Przeszukania** in the top bar lists the searches with their status, best return and
+      test return; a search left running when the server stopped shows **przerwane**.
 
 ## History screen
 

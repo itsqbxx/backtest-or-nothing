@@ -9,8 +9,9 @@ translation of a strategy text by a language model), Stage 3A (HTTP API with run
 Stage 3B (web app) work, and the private MVP runs on the owner's home server (Stage 3C,
 reachable through Tailscale only, behind a password: [docs/deployment.md](docs/deployment.md)).
 Stage 4 adds stop loss, take profit, risk sizing (`risk_pct`) and candle intervals from 15m
-to 1d. The engine reproduces both TextToQuant reference results (SOL and BTC). Next: Stage 5
-(see the [roadmap](docs/roadmap.md)).
+to 1d. The engine reproduces both TextToQuant reference results (SOL and BTC). Stage 5 (in
+progress) decides a stop loss and a take profit reached in one candle on 1m candles and adds
+the parameter search with a train / test split (see the [roadmap](docs/roadmap.md)).
 
 ## How it works
 
@@ -66,11 +67,27 @@ Koszty: prowizja 0,05% + poślizg 0,02% od każdej transakcji.
 Stop loss: brak. Take profit: brak.
 ```
 
-`run` downloads the data if needed and runs the backtest.
+`run` downloads the data if needed and runs the backtest. When one candle reached both the
+stop loss and the take profit of a trade, it also downloads the 1m candles of that candle to
+see which came first, and prints the return the run would have with the stop assumed.
 
 It prints total return, buy & hold, max drawdown, the number of trades, final equity and the
 list of trades. Exit code 2: the file is missing or the strategy is invalid; 1: data or engine
 error.
+
+### Parameter search
+
+```bash
+python -m backtester search examples/searches/sol_sma.json
+```
+
+A search file holds a base strategy, a range for each parameter to vary, the metric that picks
+the best combination (`total_return_pct` or `return_over_drawdown`) and optionally
+`train_end`: the grid then runs only up to that day, and the best combination is run once on
+the rest of the window. Parameters are named after the base strategy: `sma(15)` (a period,
+changed everywhere it is used), `value 30 vs rsi(14)` (a constant in the conditions),
+`stop_loss_pct`, `take_profit_pct`. At most 5000 combinations. It prints the ten best
+combinations and the test result.
 
 ### From a text to a strategy
 
@@ -113,6 +130,10 @@ a text leaves out from `examples/settings/base.json` and lists every field it fi
 | `GET /api/runs?limit=&offset=` | | past runs, newest first |
 | `GET /api/runs/{id}` | | one run with its full result |
 | `POST /api/runs/{id}/approve` | | marks the run approved (no new computation) |
+| `POST /api/searches/parameters` | `{"strategy": {...}}` | the parameters a search can vary, the metrics, the combination limit |
+| `POST /api/searches` | `{"strategy", "ranges", "metric", "train_end"}` | 202: search id and number of combinations; the search runs in the background |
+| `GET /api/searches?limit=&offset=` | | past searches, newest first |
+| `GET /api/searches/{id}` | | status, progress, and when done every combination, the best one and the test result |
 
 Errors are `{"errors": [...]}`: 422 for an invalid request or strategy or a data
 problem; 404 for an unknown run; 502 when Binance or DeepSeek fails. Times are UNIX
@@ -135,10 +156,12 @@ checklist to go through before merging a frontend change.
 
 ```
 backtester/      package: data, schema, indicators, engine, metrics, describe, translate,
-                 storage (run history), api (FastAPI), cli
+                 pipeline (1m candles for rule 19), search (parameter search),
+                 storage (run and search history), api (FastAPI), cli
 backtester/web/  the web app: index.html, app.js, style.css, vendored lightweight-charts
 deploy/          Docker Compose + Caddy for the server, setup / update / backup / restore scripts
-examples/        example strategies (JSON); examples/settings/ holds --base settings files
+examples/        example strategies (JSON); examples/settings/ holds --base settings files,
+                 examples/searches/ parameter search files
 scripts/         record_deepseek_answers.py (re-records the model answers used by the tests)
 tests/           tests, golden_results.json (reference numbers), fixtures/ (recorded answers)
 docs/            strategy schema, engine rules, roadmap, manual test checklist, deployment

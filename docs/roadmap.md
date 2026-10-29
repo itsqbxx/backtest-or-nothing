@@ -225,7 +225,8 @@ test split, walk-forward, multiple assets. Warnings (e.g. too few trades) were d
 - Resolve "both levels in one candle" on 1m candles (done 2026-10-29, engine 1.2.0): engine
   decision 14; always on. The result screen shows how each flagged trade was decided and the
   return with the stop always assumed.
-- Parameter search: ranges instead of single values (indicator periods, condition values,
+- Parameter search (done 2026-10-29: `backtester/search.py`, `search` command, /api/searches,
+  the Przeszukania screens): ranges instead of single values (indicator periods, condition values,
   stop loss, take profit); a parameter used in several places (e.g. SMA 15 in the entry and
   the exit) changes everywhere at once; a named limit on the number of combinations; a table
   of all combinations and a heatmap for two parameters; a combination opens as a normal run.
@@ -233,8 +234,13 @@ test split, walk-forward, multiple assets. Warnings (e.g. too few trades) were d
   takes seconds to minutes: it runs in the background inside the server process (one at a
   time, a job table in SQLite with progress), not in a separate worker; the page shows the
   progress and the results stay in the history.
-- Train / test split in the search: parameters are chosen on the first part of the window by
-  a metric the user picks, then that one combination is run once on the rest.
+- Train / test split in the search (done 2026-10-29): parameters are chosen on the first part
+  of the window by a metric the user picks, then that one combination is run once on the
+  rest.
+- Faster 1m candles in a search (if it gets in the way): with tight levels many candles reach
+  both levels, and each needs one Binance request (about 0.2-0.3 s); 75 combinations on
+  SOLUSDT 4h with 1-5 % stops took 17 s, almost all of it downloading. Options: download a
+  few candles at once, or keep the 1m candles on disk.
 - Walk-forward testing: the split repeated on rolling windows.
 - Multiple assets (moved from Stage 4): open decision, a shared-capital portfolio or the
   same strategy on several assets side by side.
