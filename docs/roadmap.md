@@ -223,6 +223,15 @@ Planned after the private MVP; the portal will become public.
   in the frontend.
 - Warnings (e.g. too few trades).
 - Multiple assets (moved from Stage 4).
+- Limit and stop entry orders (asked by the user on 2026-10-29, important): today every entry
+  fills at the close of the signal candle (rule 1, TextToQuant's default `bar_close`), so a
+  strategy like "buy when the price touches 100" or "buy on a break of the high" misses
+  touches inside a candle that close on the other side. TextToQuant also offers `limit`
+  (fills at a set price once it is touched) and `stop` (a buy stop above the market fills
+  once a later candle trades through its level, at the level or the open on a gap). Open
+  points: schema fields for the order type and its price (fixed or from an indicator), how
+  long an order waits, the read-back and translator rules, and 1m candles for candles in
+  which an order level and a stop loss or take profit are both reached.
 - Resolve "both levels in one candle" on 1m candles (asked by the user on 2026-10-28): for
   each flagged trade, load the 1m candles of that one exit candle and take the level reached
   first; if both fall in the same minute, still assume the stop. Only flagged candles are
