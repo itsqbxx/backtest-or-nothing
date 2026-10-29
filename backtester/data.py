@@ -33,6 +33,10 @@ TIMEFRAMES: dict[str, pd.Timedelta] = {
     "12h": pd.Timedelta(hours=12),
     "1d": pd.Timedelta(days=1),
 }
+# Interval of the candles that decide which level a trade reached first when one candle
+# reached both its stop loss and its take profit (engine rule 19).
+MINUTE_INTERVAL = "1m"
+_STEPS = {MINUTE_INTERVAL: pd.Timedelta(minutes=1), **TIMEFRAMES}
 # With allow_gaps, how far back load_candles may reach for warmup candles lost in gaps.
 MAX_WARMUP_EXTENSIONS = 5
 
@@ -122,6 +126,60 @@ def load_candles(
         candles, symbol, timeframe, step, window_start, first, last, warmup_bars, allow_gaps
     )
     return candles.copy()
+
+
+def load_minute_candles(
+    symbol: str,
+    timeframe: str,
+    open_times: list[pd.Timestamp],
+    *,
+    client: httpx.Client | None = None,
+    now: datetime | None = None,
+) -> dict[pd.Timestamp, pd.DataFrame]:
+    """The 1m candles inside each ``timeframe`` candle that opens at one of ``open_times``.
+
+    Meant for the few candles in which a trade reached both of its levels, so they are
+    downloaded every time and not cached (the cache of a symbol never has holes; these
+    candles are scattered). Returns {open time: candles in the format of ``load_candles``},
+    oldest first. Minutes Binance never produced (no trades) are absent. Raises ``DataError``
+    when a candle is not closed yet or Binance has no 1m candles inside it.
+    """
+    if not isinstance(symbol, str) or not _SYMBOL_RE.fullmatch(symbol):
+        raise ValueError(
+            f"symbol must be upper-case letters and digits, e.g. 'BTCUSDT'; got {symbol!r}"
+        )
+    if timeframe not in TIMEFRAMES:
+        raise ValueError(f"unknown timeframe {timeframe!r}; allowed: {', '.join(TIMEFRAMES)}")
+    step = TIMEFRAMES[timeframe]
+    now_ts = pd.Timestamp(now if now is not None else datetime.now(UTC))
+    if now_ts.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    starts = sorted({pd.Timestamp(value) for value in open_times})
+    for start in starts:
+        if start.tzinfo is None or start != start.floor(step):
+            raise ValueError(f"{start} is not a UTC open time of a {timeframe} candle")
+        if start + step > now_ts:
+            raise DataError(f"{symbol} {timeframe}: candle {_fmt(start)} is not closed yet")
+
+    def fetch_all(http: httpx.Client) -> dict[pd.Timestamp, pd.DataFrame]:
+        last_minute = step - _STEPS[MINUTE_INTERVAL]
+        return {
+            start: _fetch(http, symbol, MINUTE_INTERVAL, start, start + last_minute, now_ts)
+            for start in starts
+        }
+
+    if client is not None:
+        minutes = fetch_all(client)
+    else:
+        with httpx.Client(timeout=HTTP_TIMEOUT_S) as own_client:
+            minutes = fetch_all(own_client)
+    for start, frame in minutes.items():
+        if frame.empty:
+            raise DataError(
+                f"{symbol} {MINUTE_INTERVAL}: Binance has no candles inside the {timeframe} "
+                f"candle {_fmt(start)}"
+            )
+    return minutes
 
 
 def find_gaps(candles: pd.DataFrame, timeframe: str) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
@@ -219,7 +277,7 @@ def _fetch(
     now: pd.Timestamp,
 ) -> pd.DataFrame:
     """Download candles with open time in first..last, PAGE_LIMIT per request."""
-    step_ms = _ms(TIMEFRAMES[timeframe])
+    step_ms = _ms(_STEPS[timeframe])
     cursor = _ms(first)
     end_ms = _ms(last) + step_ms - 1  # close time of the last wanted candle
     rows: list[list] = []

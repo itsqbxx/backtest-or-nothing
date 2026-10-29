@@ -9,9 +9,10 @@ import httpx
 import pandas as pd
 import pytest
 
-from backtester.data import COLUMNS, DataError, find_gaps, load_candles
+from backtester.data import COLUMNS, DataError, find_gaps, load_candles, load_minute_candles
 
 DAY = pd.Timedelta(days=1)
+MINUTE = pd.Timedelta(minutes=1)
 
 
 def ts(value: str) -> pd.Timestamp:
@@ -284,3 +285,65 @@ def test_invalid_arguments(tmp_path, kwargs, error, message):
     args.update(kwargs)
     with offline_client() as client, pytest.raises(error, match=message):
         load_candles(**args, cache_dir=tmp_path, client=client, now=ts("2021-06-01"))
+
+
+def load_minutes(fake: FakeBinance, timeframe: str, *open_times: str) -> dict:
+    with fake.client() as http:
+        return load_minute_candles(
+            "TESTUSDT", timeframe, [ts(value) for value in open_times], client=http, now=fake.now
+        )
+
+
+def test_minute_candles_cover_each_requested_candle(tmp_path):
+    fake = FakeBinance("2021-01-01", now="2021-01-03", step=MINUTE)
+    minutes = load_minutes(fake, "4h", "2021-01-01 08:00", "2021-01-01 00:00")
+
+    assert list(minutes) == [ts("2021-01-01 00:00"), ts("2021-01-01 08:00")]
+    frame = minutes[ts("2021-01-01 08:00")]
+    assert list(frame.columns) == COLUMNS
+    assert len(frame) == 240
+    assert frame.index[0] == ts("2021-01-01 08:00")
+    assert frame.index[-1] == ts("2021-01-01 11:59")
+    assert all(url.params["interval"] == "1m" for url in fake.requests)
+
+
+def test_minute_candles_of_a_day_take_two_pages(tmp_path):
+    fake = FakeBinance("2021-01-01", now="2021-01-03", step=MINUTE)
+    minutes = load_minutes(fake, "1d", "2021-01-01")
+
+    assert len(minutes[ts("2021-01-01")]) == 1440
+    assert len(fake.requests) == 2
+
+
+def test_minute_candles_skip_minutes_binance_never_produced(tmp_path):
+    fake = FakeBinance("2021-01-01", now="2021-01-02", step=MINUTE, missing=("2021-01-01 00:07",))
+    frame = load_minutes(fake, "15m", "2021-01-01 00:00")[ts("2021-01-01 00:00")]
+
+    assert len(frame) == 14
+    assert ts("2021-01-01 00:07") not in frame.index
+
+
+def test_minute_candles_need_at_least_one_minute(tmp_path):
+    fake = FakeBinance("2021-01-01 01:00", now="2021-01-02", step=MINUTE)
+    with pytest.raises(DataError, match="no candles inside the 1h candle 2021-01-01 00:00"):
+        load_minutes(fake, "1h", "2021-01-01 00:00")
+
+
+def test_minute_candles_need_a_closed_candle(tmp_path):
+    fake = FakeBinance("2021-01-01", now="2021-01-01 03:00", step=MINUTE)
+    with pytest.raises(DataError, match="not closed yet"):
+        load_minutes(fake, "4h", "2021-01-01 00:00")
+
+
+@pytest.mark.parametrize(
+    ("timeframe", "open_time", "message"),
+    [
+        ("1w", ts("2021-01-01"), "allowed: 15m"),
+        ("1m", ts("2021-01-01"), "allowed: 15m"),
+        ("4h", ts("2021-01-01 02:00"), "not a UTC open time of a 4h candle"),
+        ("4h", pd.Timestamp("2021-01-01"), "not a UTC open time"),
+    ],
+)
+def test_minute_candles_invalid_arguments(timeframe, open_time, message):
+    with offline_client() as client, pytest.raises(ValueError, match=message):
+        load_minute_candles("TESTUSDT", timeframe, [open_time], client=client, now=ts("2021-06-01"))
