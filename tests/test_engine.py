@@ -365,6 +365,73 @@ def test_missing_low_is_an_error_when_levels_are_used():
         run_backtest(strategy, candles.drop(columns="low"))
 
 
+# Rule 19 decided on 1m candles. Window candle 2 is (open 110, high 125, low 100): it reaches
+# both the stop (104.5) and the take profit (121) of the trade entered at 110.
+BOTH = {2: (110, 125, 100)}
+MINUTE = pd.Timedelta(minutes=1)
+
+
+def minutes(rows: list[tuple[float, float, float]], start: pd.Timestamp | None = None):
+    """1m candles (open, high, low) from ``start`` (window candle 2), one per minute."""
+    start = day(2) if start is None else start
+    index = pd.DatetimeIndex([start + i * MINUTE for i in range(len(rows))], name="open_time")
+    frame = pd.DataFrame(rows, columns=["open", "high", "low"], index=index, dtype="float64")
+    return frame.assign(close=frame["open"], volume=1.0)
+
+
+def run_minutes(rows):
+    strategy, candles = setup([50, 110, 108, 108], ABOVE_100, BELOW_90, stop_loss_pct=5,
+                              take_profit_pct=10)
+    return run_backtest(strategy, with_bars(candles, BOTH), {day(2): minutes(rows)})
+
+
+@pytest.mark.parametrize(
+    ("rows", "reason", "price", "resolution", "minute"),
+    [
+        ([(110, 112, 109), (112, 122, 111), (118, 119, 100)], "take_profit", 121, "1m", 1),
+        ([(110, 111, 104), (105, 125, 105)], "stop_loss", 104.5, "1m", 0),
+        ([(110, 111, 109), (122, 125, 100)], "take_profit", 122, "1m", 1),  # opens above it
+        ([(110, 111, 109), (103, 125, 100)], "stop_loss", 103, "1m", 1),  # opens below it
+        ([(110, 111, 109), (110, 125, 100)], "stop_loss", 104.5, "same_minute", 1),
+    ],
+)
+def test_both_levels_in_one_candle_are_decided_on_1m_candles(
+    rows, reason, price, resolution, minute
+):
+    result = run_minutes(rows)
+
+    (trade,) = result.trades
+    assert (trade.exit_time, trade.exit_reason) == (day(2), reason)
+    assert trade.exit_price == pytest.approx(price)
+    assert trade.both_levels_hit is True
+    assert trade.levels_resolution == resolution
+    assert trade.resolution_minute == day(2) + minute * MINUTE
+    assert result.final_equity == pytest.approx(UNITS * price)
+
+
+def test_without_1m_candles_the_stop_is_assumed():
+    result = run_levels([50, 110, 108, 108], BOTH, stop_loss_pct=5, take_profit_pct=10)
+    (trade,) = result.trades
+    assert (trade.exit_reason, trade.both_levels_hit) == ("stop_loss", True)
+    assert (trade.levels_resolution, trade.resolution_minute) == (None, None)
+
+
+def test_1m_candles_that_reach_neither_level_are_an_error():
+    with pytest.raises(ValueError, match="reach neither the stop loss nor the take profit"):
+        run_minutes([(110, 111, 109), (110, 120, 105)])
+
+
+def test_1m_candles_only_matter_where_one_candle_reaches_both_levels():
+    strategy, candles = setup([50, 110, 108, 108], ABOVE_100, BELOW_90, stop_loss_pct=5,
+                              take_profit_pct=10)
+    candles = with_bars(candles, {2: (110, 111, 100)})  # only the stop
+    result = run_backtest(strategy, candles, {day(2): minutes([(110, 125, 110)])})
+    (trade,) = result.trades
+    assert (trade.exit_reason, trade.both_levels_hit, trade.levels_resolution) == (
+        "stop_loss", False, None
+    )
+
+
 def test_result_has_the_used_indicators_over_the_window():
     entry = [cond(("sma", 3), "above", ("ema", 2)), cond("close", "above", 100)]
     exit = [cond(("sma", 3), "below", 90), cond(("rsi", 2), "above", 99)]

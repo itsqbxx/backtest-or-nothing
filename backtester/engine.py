@@ -6,6 +6,7 @@ See docs/engine-rules.md for the rules the engine must follow.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -17,7 +18,7 @@ from backtester.schema import Condition, Operand, Strategy
 
 # Stored with every run. Bump it with every change that can change a result, so a stored
 # result can always be traced to the rules that produced it.
-ENGINE_VERSION = "1.1.0"
+ENGINE_VERSION = "1.2.0"
 
 # Indicators need at least this many candles before the window start.
 WARMUP_BARS = 300
@@ -40,8 +41,13 @@ class Trade:
     return_pct: float  # pnl relative to the cash spent on the entry, costs included
     exit_reason: str  # "exit_signal", "stop_loss", "take_profit" or "end_of_window"
     # The exit candle reached both the stop loss and the take profit, and its open did not
-    # show which came first: rule 19 assumed the stop. Lower-timeframe candles could tell.
+    # show which came first (rule 19).
     both_levels_hit: bool = False
+    # How rule 19 was decided for such a trade: "1m" (the 1m candles of the exit candle show
+    # which level came first), "same_minute" (both in one 1m candle: the stop is assumed) or
+    # None (no 1m candles given: the stop is assumed).
+    levels_resolution: str | None = None
+    resolution_minute: pd.Timestamp | None = None  # open time of the deciding 1m candle
     stop_price: float | None = None  # stop loss level of this trade, if the strategy has one
     take_profit_price: float | None = None
 
@@ -71,11 +77,20 @@ class _Position:
     take_profit_price: float | None
 
 
-def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
+def run_backtest(
+    strategy: Strategy,
+    candles: pd.DataFrame,
+    minute_candles: Mapping[pd.Timestamp, pd.DataFrame] | None = None,
+) -> BacktestResult:
     """Run ``strategy`` on ``candles``: warmup candles followed by the backtest window.
 
+    ``minute_candles`` maps the open time of a candle to the 1m candles inside it. When a
+    candle reaches both levels of a trade, its 1m candles decide which came first (rule 19);
+    without them the stop is assumed. Which candles need them does not depend on the 1m
+    candles (only exit prices change), so a first run without them finds those candles.
+
     Candles after the window end are ignored. Raises ValueError when the candles do not
-    cover the window or the warmup.
+    cover the window or the warmup, or when 1m candles reach neither level.
     """
     close = _close_series(candles)
     first, stop = _window_positions(close.index, strategy)
@@ -104,7 +119,14 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
     trades: list[Trade] = []
     equity = np.empty(stop - first)
 
-    def close_position(pos: int, reason: str, price: float, both_levels_hit: bool = False) -> None:
+    def close_position(
+        pos: int,
+        reason: str,
+        price: float,
+        both_levels_hit: bool = False,
+        levels_resolution: str | None = None,
+        resolution_minute: pd.Timestamp | None = None,
+    ) -> None:
         nonlocal cash, position
         proceeds = position.units * price
         # The exit cost is charged on the entry notional, not on the proceeds, to match
@@ -126,6 +148,8 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
                 return_pct=pnl / spent * 100.0,
                 exit_reason=reason,
                 both_levels_hit=both_levels_hit,
+                levels_resolution=levels_resolution,
+                resolution_minute=resolution_minute,
                 stop_price=position.stop_price,
                 take_profit_price=position.take_profit_price,
             )
@@ -145,6 +169,8 @@ def run_backtest(strategy: Strategy, candles: pd.DataFrame) -> BacktestResult:
         if position is not None and uses_levels:
             level_exit = _level_exit(position, opens[pos], highs[pos], lows[pos])
             if level_exit is not None:
+                if level_exit[2] and minute_candles is not None and times[pos] in minute_candles:
+                    level_exit = _minute_level_exit(position, minute_candles[times[pos]])
                 close_position(pos, *level_exit)
                 equity[pos - first] = cash
                 continue
@@ -217,6 +243,27 @@ def _level_exit(
     if take_hit:
         return "take_profit", take, False
     return None
+
+
+def _minute_level_exit(
+    position: _Position, minutes: pd.DataFrame
+) -> tuple[str, float, bool, str, pd.Timestamp]:
+    """Rule 19 decided on the 1m candles of a candle that reached both levels.
+
+    The first 1m candle that reaches a level decides, filled like a candle (rule 20 included);
+    one that reaches both is still undecided, so the stop is assumed.
+    """
+    for minute, open_, high, low in zip(
+        minutes.index, minutes["open"], minutes["high"], minutes["low"], strict=True
+    ):
+        level_exit = _level_exit(position, open_, high, low)
+        if level_exit is not None:
+            reason, price, both = level_exit
+            return reason, price, True, "same_minute" if both else "1m", minute
+    raise ValueError(
+        f"the 1m candles from {minutes.index[0]} reach neither the stop loss nor the "
+        "take profit, although their candle reaches both"
+    )
 
 
 def _allocation_rate(strategy: Strategy) -> float:

@@ -88,9 +88,13 @@ def store(tmp_path):
     return RunStore(tmp_path / "runs.sqlite3")
 
 
+def no_minute_candles(symbol, timeframe, open_times):
+    raise AssertionError(f"unexpected 1m candle request for {open_times}")
+
+
 def client(store, **overrides) -> TestClient:
     options = dict(store=store, settings_path=SETTINGS, load_candles=fake_candles,
-                   translate=fake_translate())
+                   load_minute_candles=no_minute_candles, translate=fake_translate())
     options.update(overrides)
     return TestClient(api.create_app(**options))
 
@@ -206,6 +210,44 @@ def test_gaps_in_the_data_are_reported_with_the_result(store):
 def test_complete_data_has_no_gaps(store):
     response = client(store).post("/api/backtest", json={"strategy": STRATEGY})
     assert response.json()["data_gaps"] == []
+
+
+def test_both_levels_in_one_candle_are_decided_on_1m_candles(store):
+    # Entry at 110 on day 1; day 2 reaches both the stop (104.5) and the take profit (121).
+    def loader(*args, **kwargs):
+        candles = fake_candles(*args, **kwargs)
+        candles.loc[START + pd.Timedelta(days=2), ["open", "high", "low"]] = [110, 125, 100]
+        return candles
+
+    requested = []
+
+    def minute_loader(symbol, timeframe, open_times):
+        requested.append((symbol, timeframe, list(open_times)))
+        start = START + pd.Timedelta(days=2)
+        index = pd.DatetimeIndex([start, start + pd.Timedelta(minutes=1)], name="open_time")
+        return {start: pd.DataFrame(
+            {"open": [110.0, 112.0], "high": [112.0, 122.0], "low": [109.0, 111.0],
+             "close": [112.0, 120.0], "volume": 1.0}, index=index)}
+
+    strategy = {**STRATEGY, "stop_loss_pct": 5, "take_profit_pct": 10}
+    http = client(store, load_candles=loader, load_minute_candles=minute_loader)
+    body = http.post("/api/backtest", json={"strategy": strategy}).json()
+
+    assert requested == [("TESTUSDT", "1d", [START + pd.Timedelta(days=2)])]
+    (trade,) = body["trades"]
+    assert (trade["exit_reason"], trade["exit_price"]) == ("take_profit", pytest.approx(121))
+    assert trade["both_levels_hit"] is True
+    assert trade["levels_resolution"] == "1m"
+    assert trade["resolution_minute"] == seconds(2) + 60
+    assert body["metrics"]["total_return_pct"] == pytest.approx(10)
+    assert body["metrics"]["stop_first_return_pct"] == pytest.approx(-5)
+    assert store.get(body["run_id"]).summary["stop_first_return_pct"] == pytest.approx(-5)
+
+
+def test_without_both_levels_no_1m_candles_are_requested(store):
+    body = client(store).post("/api/backtest", json={"strategy": STRATEGY}).json()
+    assert body["metrics"]["stop_first_return_pct"] == body["metrics"]["total_return_pct"]
+    assert all(trade["levels_resolution"] is None for trade in body["trades"])
 
 
 def test_position_above_the_equity_is_refused(store):

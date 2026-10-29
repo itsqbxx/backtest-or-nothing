@@ -12,7 +12,8 @@ import uvicorn
 
 from backtester.data import DEFAULT_CACHE_DIR, DataError, find_gaps, load_candles
 from backtester.describe import describe
-from backtester.engine import WARMUP_BARS, BacktestResult, run_backtest
+from backtester.engine import WARMUP_BARS, BacktestResult
+from backtester.pipeline import run_with_minutes
 from backtester.schema import Strategy, StrategyValidationError, parse_strategy
 from backtester.translate import TranslationError, fill_missing, missing_fields, translate
 
@@ -176,11 +177,17 @@ def _run(path: Path, cache_dir: Path) -> int:
             cache_dir=cache_dir,
             allow_gaps=True,
         )
-        result = run_backtest(strategy, candles)
+        backtest = run_with_minutes(strategy, candles)
     except (DataError, httpx.HTTPError, ValueError, NotImplementedError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(format_report(strategy, result))
+    print(format_report(strategy, backtest.result))
+    if backtest.minute_candles:
+        print(
+            f"\n{len(backtest.minute_candles)} candle(s) reached both levels and were decided "
+            f"on 1m candles; with the stop assumed the return would be "
+            f"{backtest.stop_first.total_return_pct:+.2f} %"
+        )
     for before, after in find_gaps(candles, strategy.timeframe):
         print(f"warning: Binance has no candles between {before} and {after}", file=sys.stderr)
     return 0

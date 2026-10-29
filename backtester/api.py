@@ -28,10 +28,10 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from backtester import data
+from backtester import data, pipeline
 from backtester import translate as translator
 from backtester.describe import describe
-from backtester.engine import ENGINE_VERSION, WARMUP_BARS, BacktestResult, run_backtest
+from backtester.engine import ENGINE_VERSION, WARMUP_BARS, BacktestResult
 from backtester.schema import Strategy, StrategyValidationError, parse_strategy
 from backtester.storage import (
     DEFAULT_DB_PATH,
@@ -84,6 +84,7 @@ def create_app(
     settings_path: Path = DEFAULT_SETTINGS_PATH,
     cache_dir: Path = data.DEFAULT_CACHE_DIR,
     load_candles: CandleLoader = data.load_candles,
+    load_minute_candles: pipeline.MinuteLoader = data.load_minute_candles,
     translate: Translator = translator.translate,
 ) -> FastAPI:
     """Build the app. The keyword arguments exist so tests can run without network or files."""
@@ -133,14 +134,16 @@ def create_app(
                     cache_dir=cache_dir,
                     allow_gaps=True,
                 )
-            result = run_backtest(strategy, candles)
+            backtest = pipeline.run_with_minutes(
+                strategy, candles, load_minutes=load_minute_candles
+            )
         except (data.BinanceError, httpx.HTTPError) as exc:
             raise failed(502, f"Binance is unavailable: {exc}") from None
         except (data.DataError, ValueError, NotImplementedError) as exc:
             raise failed(422, str(exc)) from None
 
-        payload = result_payload(strategy, candles, result)
-        sha = data.candles_sha256(candles)
+        payload = result_payload(strategy, candles, backtest.result, backtest.stop_first)
+        sha = pipeline.data_sha256(backtest, candles)
         run_id = store.add(
             status="ok",
             approved=approved,
@@ -271,9 +274,15 @@ class _RevalidatedStaticFiles(StaticFiles):
 
 
 def result_payload(
-    strategy: Strategy, candles: pd.DataFrame, result: BacktestResult
+    strategy: Strategy,
+    candles: pd.DataFrame,
+    result: BacktestResult,
+    stop_first: BacktestResult | None = None,
 ) -> dict[str, Any]:
     """Everything the result screen draws: metrics, trades, chart series and markers.
+
+    ``stop_first`` is the same run with the stop assumed whenever one candle reached both
+    levels (rule 19 without 1m candles); its return is reported for comparison.
 
     ``data_gaps`` lists the stretches Binance has no candles for (warmup included): the
     engine treats the candles around a gap as consecutive, so the result screen warns.
@@ -301,6 +310,10 @@ def result_payload(
             "return_pct": trade.return_pct,
             "exit_reason": trade.exit_reason,
             "both_levels_hit": trade.both_levels_hit,
+            "levels_resolution": trade.levels_resolution,
+            "resolution_minute": (
+                None if trade.resolution_minute is None else _seconds(trade.resolution_minute)
+            ),
             "stop_price": trade.stop_price,
             "take_profit_price": trade.take_profit_price,
         }
@@ -324,6 +337,7 @@ def result_payload(
             "max_drawdown_pct": result.max_drawdown_pct,
             "num_trades": result.num_trades,
             "final_equity": result.final_equity,
+            "stop_first_return_pct": (stop_first or result).total_return_pct,
         },
         "trades": trades,
         "markers": markers,
