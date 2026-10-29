@@ -55,7 +55,8 @@ Any change to a rule changes results, so it needs an explicit decision and an up
 
 17. `risk_pct` sizing: position value = equity × `risk_pct` / `stop_loss_pct`.
 18. Stop loss and take profit are checked against the candle low / high.
-19. If both are hit within one candle, assume the stop loss was hit.
+19. If both are hit within one candle, the 1m candles inside it decide which came first
+    (engine 1.2.0, decision 14); if both fall in the same minute, assume the stop loss.
 20. If the price gaps through the level, the fill is at the candle open.
 
 How the engine applies them (decided with the user on 2026-10-28):
@@ -65,8 +66,9 @@ How the engine applies them (decided with the user on 2026-10-28):
 - A candle that opens beyond a level fills at the open (rule 20). The open is the candle's
   first price, so that level was reached first, even if the candle later reaches the other
   one too; rule 19 applies only when the open is between the two levels.
-- A trade closed under rule 19 carries `both_levels_hit` and the result screen counts these
-  trades: the real order inside the candle is unknown (roadmap: resolve it on 1m candles).
+- A trade closed under rule 19 carries `both_levels_hit`, `levels_resolution` (`"1m"` or
+  `"same_minute"`) and `resolution_minute`; the result screen counts these trades and marks
+  them in the trade table.
 - A level exit happens during the candle, so it comes before an exit signal at the close.
   It is the candle's one action (rule 2): no entry on that candle, even on a fresh signal.
 - The equity on that candle is the cash after the exit. The drawdown still uses closes only
@@ -114,7 +116,27 @@ The rules above left these points open. They were decided with the user in Step 
     `data_gaps` and the result screen warns about them. The alternative, refusing the
     window, would make long intraday windows unavailable.
 
+14. **Rule 19 on 1m candles** (decided with the user on 2026-10-29; engine 1.2.0). Before,
+    a candle that reached both levels always assumed the stop. Now the engine walks the 1m
+    candles of that candle in order: the first one that reaches a level decides, filled
+    like a candle (at the level, or at its open when it opens beyond it); one that reaches
+    both still assumes the stop. Stop or take profit, the exit is on the same candle, so the
+    trades and their times do not change, only exit prices (and through the equity, later
+    position sizes). `pipeline.run_with_minutes` therefore runs the engine once to find
+    these candles, downloads their 1m candles (`data.load_minute_candles`, not cached) and
+    runs it again; the engine stays pure. 1m candles that reach neither level contradict
+    their candle and are an error. Every result also reports `stop_first_return_pct`, the
+    return with the stop always assumed, for comparison. Always on, not a strategy option:
+    nobody would choose the cruder assumption.
+
 ## Known differences from TextToQuant
+
+- Rule 19 (decision 14): TextToQuant does not document what it does when one candle reaches
+  both levels; the engine before 1.2.0 assumed the stop. Results can differ only on trades
+  with `both_levels_hit`, so only in strategies with both a stop loss and a take profit.
+  Neither reference run has such a trade. Measured on SOLUSDT 4h, SMA15/SMA30, stop 2 %,
+  take profit 4 %, `risk_pct` 1 (2023-10-24 .. 2026-10-23): 5 of 123 trades, one of them
+  take profit first; return −11.82 % instead of −14.41 % with the stop assumed.
 
 SOL SMA15/SMA30 (`examples/sol_sma15_sma30.json`):
 

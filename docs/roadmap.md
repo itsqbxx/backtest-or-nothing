@@ -15,8 +15,8 @@ understood, and sees a deterministic backtest on real Binance data on an interac
 | 3B | Frontend: strategy screen, chart, results, history | done | yes |
 | 3C | Deployment: Docker, home server over Tailscale, password, CI, backups | done | yes |
 | 3D | Public launch: domain, HTTPS, accounts, limits, legal pages | planned | only if the portal is public |
-| 4 | Stop loss, take profit, risk sizing, 4h / 1h, more assets | planned | no |
-| 5 | Robustness: train/test, walk-forward, parameter search | planned | no |
+| 4 | Stop loss, take profit, risk sizing, 15m–1d intervals | done | no |
+| 5 | Robustness: 1m resolution, parameter search, train/test, walk-forward, more assets | in progress | no |
 | 6 | Market scanner, alerts | optional | no |
 
 **MVP** = Stages 0–3C: one deployed portal where a strategy goes from Polish text to a
@@ -211,18 +211,33 @@ Planned after the private MVP; the portal will become public.
 - Timeframes from 15m to 1d (done 2026-10-28): at most 50 000 candles per window; Binance
   data gaps are allowed and reported with every result (engine decision 13).
 - Trades whose exit candle reached both the stop loss and the take profit are flagged
-  (`both_levels_hit`) and counted on the result screen; rule 19 assumes the stop.
+  (`both_levels_hit`) and counted on the result screen; since engine 1.2.0 (Stage 5) their
+  1m candles decide which level came first.
 - Multiple assets: moved to Stage 5 (decided with the user on 2026-10-28), since it changes
   the portfolio model.
 - Frontend: stop / take-profit levels on the chart, timeframe selection (done).
 
 ## Stage 5: robustness
 
-- Train / test split and walk-forward testing.
-- Parameter search running in the background: a worker process and a job table, with progress
-  in the frontend.
-- Warnings (e.g. too few trades).
-- Multiple assets (moved from Stage 4).
+Order agreed with the user on 2026-10-29: 1m resolution, parameter search with a train /
+test split, walk-forward, multiple assets. Warnings (e.g. too few trades) were dropped.
+
+- Resolve "both levels in one candle" on 1m candles (done 2026-10-29, engine 1.2.0): engine
+  decision 14; always on. The result screen shows how each flagged trade was decided and the
+  return with the stop always assumed.
+- Parameter search: ranges instead of single values (indicator periods, condition values,
+  stop loss, take profit); a parameter used in several places (e.g. SMA 15 in the entry and
+  the exit) changes everywhere at once; a named limit on the number of combinations; a table
+  of all combinations and a heatmap for two parameters; a combination opens as a normal run.
+  One backtest takes about 1-2 ms on 1d and 50 ms on 50 000 candles of 15m, so a search
+  takes seconds to minutes: it runs in the background inside the server process (one at a
+  time, a job table in SQLite with progress), not in a separate worker; the page shows the
+  progress and the results stay in the history.
+- Train / test split in the search: parameters are chosen on the first part of the window by
+  a metric the user picks, then that one combination is run once on the rest.
+- Walk-forward testing: the split repeated on rolling windows.
+- Multiple assets (moved from Stage 4): open decision, a shared-capital portfolio or the
+  same strategy on several assets side by side.
 - Limit and stop entry orders (asked by the user on 2026-10-29, important): today every entry
   fills at the close of the signal candle (rule 1, TextToQuant's default `bar_close`), so a
   strategy like "buy when the price touches 100" or "buy on a break of the high" misses
@@ -232,12 +247,6 @@ Planned after the private MVP; the portal will become public.
   points: schema fields for the order type and its price (fixed or from an indicator), how
   long an order waits, the read-back and translator rules, and 1m candles for candles in
   which an order level and a stop loss or take profit are both reached.
-- Resolve "both levels in one candle" on 1m candles (asked by the user on 2026-10-28): for
-  each flagged trade, load the 1m candles of that one exit candle and take the level reached
-  first; if both fall in the same minute, still assume the stop. Only flagged candles are
-  downloaded, so a few requests per run. Open points: this changes rule 19 and the results
-  stop matching TextToQuant, so it needs the user's decision (perhaps as an option); the
-  engine must stay pure, so the API loads those candles and passes them in.
 
 ## Stage 6: optional
 

@@ -515,7 +515,7 @@ async function renderResult(runId) {
   }
   const result = run.result;
   const chartBox = el("div", { class: "chart" });
-  for (const warning of [gapsNotice(result.data_gaps || [], s.timeframe), bothLevelsNotice(result.trades)]) {
+  for (const warning of [gapsNotice(result.data_gaps || [], s.timeframe), bothLevelsNotice(result.trades, result.metrics)]) {
     if (warning) app.append(warning);
   }
   app.append(
@@ -665,17 +665,64 @@ const EXIT_REASONS = {
   take_profit: "take profit",
   end_of_window: "koniec okresu",
 };
-const BOTH_LEVELS_HINT = "Świeca dotknęła i stop lossa, i take profitu; z samej świecy nie widać, "
-  + "który był pierwszy, więc przyjęto stop loss (ostrożniej).";
+// Trades whose exit candle reached both levels (rule 19). Since engine 1.2.0 the 1m candles of
+// that candle decide which came first ("1m"); "same_minute" means both in one minute, and a
+// missing value (a run from an older engine) means no 1m candles: both assume the stop loss.
+const BOTH_LEVELS_HINT = {
+  "1m": "Świeca dotknęła i stop lossa, i take profitu; świece 1m pokazały, który był pierwszy.",
+  same_minute: "Świeca dotknęła obu poziomów, a świece 1m też: w tej samej minucie. "
+    + "Przyjęto stop loss (ostrożniej).",
+  assumed: "Świeca dotknęła i stop lossa, i take profitu; z samej świecy nie widać, "
+    + "który był pierwszy, więc przyjęto stop loss (ostrożniej).",
+};
 
-// Trades whose exit candle reached both levels: rule 19 assumed the stop loss.
-function bothLevelsNotice(trades) {
-  const count = trades.filter((trade) => trade.both_levels_hit).length;
-  if (count === 0) return null;
-  return el("div", { class: "notice warn" },
-    el("strong", {}, `Stop loss i take profit w jednej świecy: ${count}. `),
-    "W tych transakcjach przyjęto stop loss, bo ze świecy nie widać, który poziom padł pierwszy. "
-      + "Rzeczywisty wynik może być lepszy; są oznaczone w tabeli transakcji.");
+function levelsResolution(trade) {
+  return trade.levels_resolution || "assumed";
+}
+
+// "20:16" (UTC): the minute that decided which level came first.
+function minuteTime(seconds) {
+  return new Date(seconds * 1000).toLocaleTimeString("pl-PL",
+    { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
+}
+
+function bothLevelsBadge(trade) {
+  if (!trade.both_levels_hit) return null;
+  const resolution = levelsResolution(trade);
+  const text = resolution === "1m"
+    ? `${trade.exit_reason === "take_profit" ? "najpierw TP" : "najpierw stop"} o `
+      + `${minuteTime(trade.resolution_minute)} (1m)`
+    : resolution === "same_minute" ? "stop i TP w 1 minucie" : "stop i TP w 1 świecy";
+  return el("span", { class: resolution === "1m" ? "badge ok" : "badge check",
+    title: BOTH_LEVELS_HINT[resolution] }, text);
+}
+
+function bothLevelsNotice(trades, metrics) {
+  const flagged = trades.filter((trade) => trade.both_levels_hit);
+  if (flagged.length === 0) return null;
+  const count = (resolution) => flagged.filter((t) => levelsResolution(t) === resolution).length;
+  const decided = flagged.filter((t) => levelsResolution(t) === "1m");
+  const takeFirst = decided.filter((t) => t.exit_reason === "take_profit").length;
+  const parts = [];
+  if (decided.length) {
+    parts.push(`Rozstrzygnięto na świecach 1m: ${decided.length} (najpierw take profit: `
+      + `${takeFirst}, najpierw stop loss: ${decided.length - takeFirst}).`);
+  }
+  if (count("same_minute")) {
+    parts.push(`Oba poziomy w tej samej minucie: ${count("same_minute")}; przyjęto stop loss.`);
+  }
+  if (count("assumed")) {
+    parts.push(`Bez świec 1m (wynik ze starszej wersji silnika): ${count("assumed")}; `
+      + "przyjęto stop loss, rzeczywisty wynik może być lepszy.");
+  }
+  const stopFirst = metrics.stop_first_return_pct;
+  if (stopFirst != null && stopFirst !== metrics.total_return_pct) {
+    parts.push(`Gdyby zawsze przyjmować stop loss (jak przed rozstrzyganiem na 1m), zwrot `
+      + `wyniósłby ${pct(stopFirst)}.`);
+  }
+  return el("div", { class: decided.length === flagged.length ? "notice info" : "notice warn" },
+    el("strong", {}, `Stop loss i take profit w jednej świecy: ${flagged.length}. `),
+    parts.join(" "), " Te transakcje są oznaczone w tabeli.");
 }
 
 // Stop loss and take profit of each trade as a dashed line from its entry to its exit. A
@@ -724,9 +771,7 @@ function tradesTable(trades, timeframe) {
     el("td", { class: "num" }, price.format(trade.exit_price)),
     el("td", { class: `num ${signClass(trade.return_pct)}` }, pct(trade.return_pct)),
     el("td", { class: "muted" }, EXIT_REASONS[trade.exit_reason] || trade.exit_reason,
-      trade.both_levels_hit
-        ? el("span", { class: "badge check", title: BOTH_LEVELS_HINT }, "stop i TP w 1 świecy")
-        : null)));
+      bothLevelsBadge(trade))));
   return el("section", { class: "card" },
     el("h2", {}, "Transakcje"),
     el("p", { class: "muted small" }, "Kliknij wiersz, żeby zobaczyć transakcję na wykresie. Zwrot po kosztach.",

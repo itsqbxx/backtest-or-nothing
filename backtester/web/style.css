@@ -92,6 +92,7 @@ h2 { font-size: 1.1rem; margin: 24px 0 8px; }
   margin: 8px 0;
 }
 
+.notice.info { background: var(--surface); border: 1px solid var(--border); }
 .notice.warn { background: var(--warn-bg); color: var(--warn-text); }
 .notice.error { background: var(--error-bg); color: var(--error-text); }
 

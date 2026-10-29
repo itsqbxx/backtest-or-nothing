@@ -33,6 +33,8 @@ interactive chart (Stage 3B, `backtester/web/`, Polish user interface).
   `tests/test_describe.py`.
 - Network access only in `backtester/data.py` (Binance) and `backtester/translate.py`
   (DeepSeek, from Stage 2B).
+- `backtester/pipeline.py` runs the engine around the 1m candles of rule 19; its network
+  access goes through `data.py`.
 - File I/O lives in `data.py` (Parquet cache), `cli.py` (reading strategy files) and, from
   Stage 3A, `storage.py` (SQLite run history) and `api.py` (FastAPI server, settings file).
 - From Stage 2 a language model translates the strategy text (any language) into strategy
@@ -165,8 +167,12 @@ TextToQuant.
   (equity / running peak − 1) over every close, as a negative number. Buy & hold = last / first
   close of the window − 1, without costs.
 - Stage 4: `risk_pct` sizing means position = equity × `risk_pct` / `stop_loss_pct`; stop loss
-  and take profit are checked against the candle low / high; if both are hit in one candle,
-  assume the stop; on a price gap the fill is at the open.
+  and take profit are checked against the candle low / high; on a price gap the fill is at
+  the open.
+- Stage 5 (engine 1.2.0): if one candle reaches both the stop and the take profit, its 1m
+  candles decide which came first (assume the stop only when both fall in the same minute).
+  The engine stays pure: `pipeline.run_with_minutes` runs it once, loads those 1m candles
+  (`data.load_minute_candles`, never cached) and runs it again. API and CLI use it.
 
 ## Reference tests (TextToQuant numbers, never edit them)
 
@@ -193,5 +199,8 @@ Stored in [tests/golden_results.json](tests/golden_results.json), checked by
   3C deployment on the owner's own server (Docker Compose + Caddy, CI). Stages 0–3C = MVP,
   private behind a password; home network / VPN only until a domain and HTTPS exist.
 - 3D public launch: accounts, limits, legal pages; the portal goes public after it.
-- 4 stops / take profit / risk sizing / 4h and 1h / multiple assets; 5 train/test split,
-  walk-forward, background parameter search, warnings; 6 optional market scanner, alerts.
+- 4 stops / take profit / risk sizing / 15m-1d intervals (done); 5 robustness (below);
+  6 optional market scanner, alerts.
+- Stage 5 order (2026-10-29): 1m resolution of rule 19 (done), parameter search with a
+  train/test split (background job in the server process), walk-forward, multiple assets.
+  Warnings were dropped.
