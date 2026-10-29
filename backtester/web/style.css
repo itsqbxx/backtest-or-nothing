@@ -234,3 +234,15 @@ details[open] > summary { margin-bottom: 8px; }
   .metrics { grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .metric { padding: 10px 12px; }
 }
+
+/* Parameter search */
+table.ranges input { min-width: 80px; }
+table.ranges td { vertical-align: top; }
+label.check { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+label.check input { width: auto; }
+progress { width: 100%; height: 12px; }
+table.heatmap td { min-width: 64px; }
+table.heatmap td.best { outline: 2px solid var(--accent); outline-offset: -2px; font-weight: 700; }
+th.clickable { cursor: pointer; user-select: none; }
+td.clickable { cursor: pointer; }
+button.small { padding: 2px 10px; font-size: 0.8rem; }

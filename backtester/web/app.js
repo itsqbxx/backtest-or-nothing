@@ -1,4 +1,5 @@
-// Single-page frontend: the hash selects the view (#/strategia, #/wynik/<id>, #/historia).
+// Single-page frontend: the hash selects the view (#/strategia, #/wynik/<id>, #/historia,
+// #/przeszukaj/<run id>, #/przeszukanie/<id>, #/przeszukania).
 "use strict";
 
 const app = document.getElementById("app");
@@ -7,6 +8,9 @@ const routes = [
   { pattern: /^#\/strategia$/, view: "strategia", render: renderStrategy },
   { pattern: /^#\/wynik\/(\d+)$/, view: "historia", render: renderResult },
   { pattern: /^#\/historia(?:\/(\d+))?$/, view: "historia", render: renderHistory },
+  { pattern: /^#\/przeszukaj\/(\d+)$/, view: "przeszukania", render: renderSearchForm },
+  { pattern: /^#\/przeszukanie\/(\d+)$/, view: "przeszukania", render: renderSearch },
+  { pattern: /^#\/przeszukania(?:\/(\d+))?$/, view: "przeszukania", render: renderSearches },
 ];
 
 function route() {
@@ -101,6 +105,17 @@ const POLISH = [
     "model zwrócił pustą odpowiedź; spróbuj ponownie albo przeformułuj opis"],
   [/DeepSeek API (error|request failed)/g, "błąd API DeepSeek"],
   [/run (\d+) not found/g, "nie ma uruchomienia nr $1"],
+  [/search (\d+) not found/g, "nie ma przeszukania nr $1"],
+  [/unknown parameter '(.+?)'; this strategy has: /g, "nieznany parametr '$1'; ta strategia ma: "],
+  [/the ranges give (\d+) combinations, more than the maximum (\d+); use fewer values or larger steps/g,
+    "zakresy dają $1 kombinacji, więcej niż limit $2; użyj mniej wartości albo większych kroków"],
+  [/train_end ([\d-]+) must fall after the start ([\d-]+) and before the end ([\d-]+)/g,
+    "koniec treningu $1 musi wypaść po początku $2 i przed końcem $3"],
+  [/step must be greater than 0/g, "krok musi być większy od 0"],
+  [/'to' must not be below 'from'/g, "„do” nie może być mniejsze niż „od”"],
+  [/a period range needs whole numbers/g, "zakres okresu wymaga liczb całkowitych"],
+  [/the server stopped before the search finished/g, "serwer zatrzymał się przed końcem przeszukania"],
+  [/unexpected error: /g, "nieoczekiwany błąd: "],
   [/Field required/g, "pole wymagane"],
   [/Input should be greater than or equal to ([\d.]+)/g, "wartość musi być >= $1"],
   [/Input should be greater than ([\d.]+)/g, "wartość musi być > $1"],
@@ -507,6 +522,9 @@ async function renderResult(runId) {
       // An unapproved strategy is approved first; running it again would skip that check.
       unapproved ? null
         : el("button", { onclick: (event) => rerun(run, event.target, rerunErrors) }, "Uruchom ponownie"),
+      unapproved || run.status !== "ok" ? null
+        : el("button", { class: "secondary", onclick: () => { window.location.hash = `#/przeszukaj/${run.id}`; } },
+          "Przeszukaj parametry"),
       el("button", { class: "secondary", onclick: () => openStrategy(run.strategy, run.input_text || "") },
         "Otwórz w edytorze")));
   if (run.status !== "ok") {
@@ -872,6 +890,451 @@ function historyRow(run) {
     run.approved ? null : [" ", el("span", {
       class: "badge check", title: "Policzone od razu po tłumaczeniu, jeszcze niezatwierdzone",
     }, "niezatwierdzone")]));
+}
+
+// ---------------------------------------------------------------- parameter search
+
+const METRIC_NAMES = {
+  total_return_pct: "Zwrot",
+  return_over_drawdown: "Zwrot / |maks. obsunięcie|",
+};
+const SEARCH_STATUS = {
+  queued: "w kolejce", running: "liczy się", done: "gotowe", error: "błąd", interrupted: "przerwane",
+};
+const SEARCH_POLL_MS = 1000;
+
+// "rsi(14)" -> "RSI 14", "close" -> "cena zamknięcia".
+function operandName(label) {
+  const match = /^(\w+)\((\d+)\)$/.exec(label || "");
+  if (match) return `${match[1].toUpperCase()} ${match[2]}`;
+  return label === "close" ? "cena zamknięcia" : label;
+}
+
+function placesName(places) {
+  const sides = new Set(places.map((place) => place.startsWith("entry") ? "wejście" : "wyjście"));
+  return [...sides].join(", ");
+}
+
+// Short name for table headers, longer description for the form. A parameter is named after
+// its value in the base strategy ("SMA (było 15)"), so "SMA (było 15) = 20" reads clearly.
+function paramName(p) {
+  if (p.kind === "period") return `${p.indicator.toUpperCase()} (było ${p.current})`;
+  if (p.kind === "value") return `próg (było ${number(p.current)}, ${operandName(p.indicator)})`;
+  return p.kind === "stop_loss_pct" ? "stop loss %" : "take profit %";
+}
+
+function paramHint(p) {
+  if (p.kind === "period") return `okres wskaźnika; ${placesName(p.places)}`;
+  if (p.kind === "value") return `wartość porównywana z: ${operandName(p.indicator)}; ${placesName(p.places)}`;
+  return "odległość od ceny wejścia";
+}
+
+function number(value) {
+  return price.format(value);
+}
+
+// The values of a range, as the server computes them (search.range_values).
+function rangeCount(from, to, step) {
+  if (![from, to, step].every(Number.isFinite) || step <= 0 || to < from) return null;
+  return Math.floor((to - from) / step + 1e-9) + 1;
+}
+
+// The strategy JSON with the given parameter values (search.strategy_with).
+function strategyWith(base, parameters, params) {
+  const strategy = JSON.parse(JSON.stringify(base));
+  for (const p of parameters) {
+    if (!(p.id in params)) continue;
+    for (const place of p.places) {
+      if (place === "stop_loss_pct" || place === "take_profit_pct") {
+        strategy[place] = params[p.id];
+        continue;
+      }
+      const [, side, index, name] = /^(\w+)\[(\d+)\]\.(\w+)$/.exec(place);
+      strategy[side][Number(index)][name][p.kind === "period" ? "period" : "value"] = params[p.id];
+    }
+  }
+  return strategy;
+}
+
+// A day about 70 % into the window, as a suggestion for the end of the training part.
+function suggestedTrainEnd(start, end) {
+  const from = Date.parse(`${start}T00:00:00Z`);
+  const to = Date.parse(`${end}T00:00:00Z`);
+  const dayMs = 86400000;
+  const split = from + Math.round((to - from) * 0.7 / dayMs) * dayMs;
+  return new Date(split).toISOString().slice(0, 10);
+}
+
+async function renderSearchForm(runId) {
+  const hash = window.location.hash;
+  app.append(el("h1", {}, "Przeszukaj parametry"), el("p", { class: "loading" }, "Wczytuję strategię…"));
+  const runAnswer = await api("GET", `/api/runs/${runId}`);
+  const paramsAnswer = runAnswer.ok
+    ? await api("POST", "/api/searches/parameters", { strategy: runAnswer.data.strategy })
+    : runAnswer;
+  if (window.location.hash !== hash) return;
+  app.replaceChildren(el("h1", {}, "Przeszukaj parametry"));
+  if (!paramsAnswer.ok) {
+    app.append(notice("error", "Nie udało się wczytać strategii:", paramsAnswer.data.errors));
+    return;
+  }
+  const strategy = runAnswer.data.strategy;
+  const { parameters, metrics, max_combinations: limit } = paramsAnswer.data;
+  app.append(el("p", { class: "muted" },
+    `Strategia z wyniku #${runId}: ${strategy.asset} · ${strategy.timeframe} · ${strategy.start} – ${strategy.end}. `,
+    "Każdy parametr ma zakres od–do z krokiem; parametr z „od” równym „do” zostaje stały. ",
+    "Każda kombinacja to osobny backtest, liczony tak samo jak zwykły."));
+
+  const ranges = {};
+  const counter = el("span", { class: "muted" });
+  const startButton = el("button", { onclick: () => start() }, "Start");
+  const errorBox = el("div");
+
+  function update() {
+    let total = 1;
+    for (const p of parameters) {
+      const r = ranges[p.id];
+      const count = rangeCount(r.from, r.to, r.step);
+      r.input.forEach((input) => input.classList.toggle("invalid", count === null));
+      total = count === null || total === null ? null : total * count;
+    }
+    const tooMany = total !== null && total > limit;
+    counter.textContent = total === null ? "Popraw zakresy zaznaczone na czerwono."
+      : `Kombinacji: ${total}${tooMany ? ` — więcej niż limit ${limit}` : ` (limit ${limit})`}`;
+    counter.className = total === null || tooMany ? "down" : "muted";
+    startButton.disabled = total === null || tooMany;
+  }
+
+  const rows = parameters.map((p) => {
+    const step = p.kind === "period" ? 1 : p.kind === "value" ? 1 : 0.5;
+    const r = { from: p.current, to: p.current, step, input: [] };
+    ranges[p.id] = r;
+    const input = (key) => {
+      const node = el("input", {
+        type: "number", value: String(r[key]), step: "any", "aria-label": `${paramName(p)}: ${key}`,
+        oninput: (event) => { r[key] = event.target.value === "" ? NaN : Number(event.target.value); update(); },
+      });
+      r.input.push(node);
+      return el("td", {}, node);
+    };
+    return el("tr", {},
+      el("td", {}, el("strong", {}, paramName(p)), el("div", { class: "muted small" }, paramHint(p))),
+      input("from"), input("to"), input("step"));
+  });
+
+  const metricSelect = el("select", {},
+    metrics.map((m) => el("option", { value: m }, METRIC_NAMES[m] || m)));
+  const splitBox = el("input", { type: "checkbox", id: "split" });
+  const trainEnd = el("input", {
+    type: "date", value: suggestedTrainEnd(strategy.start, strategy.end),
+    min: strategy.start, max: strategy.end, disabled: true,
+  });
+  splitBox.addEventListener("change", () => { trainEnd.disabled = !splitBox.checked; });
+
+  async function start() {
+    startButton.disabled = true;
+    startButton.textContent = "Wysyłam…";
+    const body = {
+      strategy,
+      ranges: Object.fromEntries(parameters.map((p) => {
+        const { from, to, step } = ranges[p.id];
+        return [p.id, { from, to, step }];
+      })),
+      metric: metricSelect.value,
+      train_end: splitBox.checked ? trainEnd.value : null,
+    };
+    const { ok, data } = await api("POST", "/api/searches", body);
+    if (ok) {
+      window.location.hash = `#/przeszukanie/${data.search_id}`;
+      return;
+    }
+    startButton.textContent = "Start";
+    update();
+    errorBox.replaceChildren(notice("error", "Nie udało się uruchomić przeszukiwania:", data.errors));
+  }
+
+  app.append(
+    el("section", { class: "card" },
+      el("h2", {}, "Zakresy"),
+      el("div", { class: "table-wrap" }, el("table", { class: "ranges" },
+        el("thead", {}, el("tr", {}, ["Parametr", "Od", "Do", "Krok"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, rows)))),
+    el("section", { class: "card" },
+      el("h2", {}, "Najlepsza kombinacja"),
+      el("div", { class: "field" }, el("label", {}, "Metryka, według której wybieram najlepszą"), metricSelect),
+      el("p", { class: "muted small" },
+        "Zwrot / |maks. obsunięcie| nagradza zysk osiągnięty przy małych spadkach kapitału."),
+      el("h2", {}, "Trening i test"),
+      el("label", { class: "check" }, splitBox, " Podziel okres: wybieram na treningu, sprawdzam raz na teście"),
+      el("div", { class: "field" }, el("label", {}, "Ostatni dzień treningu (test zaczyna się dzień później)"), trainEnd),
+      el("p", { class: "muted small" },
+        "Najlepsza kombinacja z treningu zwykle wypada gorzej na teście: różnica pokazuje, ile wyniku to dopasowanie do historii.")),
+    errorBox,
+    el("div", { class: "actions" }, startButton, counter));
+  update();
+}
+
+async function renderSearch(searchId) {
+  const hash = window.location.hash;
+  app.append(el("h1", {}, `Przeszukanie #${searchId}`), el("p", { class: "loading" }, "Wczytuję…"));
+  let search;
+  for (;;) {
+    const { ok, data } = await api("GET", `/api/searches/${searchId}`);
+    if (window.location.hash !== hash) return;
+    if (!ok) {
+      app.replaceChildren(el("h1", {}, `Przeszukanie #${searchId}`),
+        notice("error", "Nie udało się wczytać przeszukania:", data.errors));
+      return;
+    }
+    search = data;
+    if (search.status !== "queued" && search.status !== "running") break;
+    app.replaceChildren(el("h1", {}, `Przeszukanie #${searchId}`), searchHeader(search),
+      el("section", { class: "card" },
+        el("p", {}, search.status === "queued" ? "Czeka w kolejce na poprzednie przeszukanie…"
+          : `Liczę: ${search.done} z ${search.total} kombinacji.`),
+        el("progress", { max: String(search.total), value: String(search.done) }),
+        el("p", { class: "muted small" }, "Możesz zamknąć tę stronę; wynik zostanie w zakładce Przeszukania.")));
+    await new Promise((resolve) => setTimeout(resolve, SEARCH_POLL_MS));
+    if (window.location.hash !== hash) return;
+  }
+  app.replaceChildren(el("h1", {}, `Przeszukanie #${searchId}`), searchHeader(search));
+  if (search.status !== "done") {
+    app.append(notice("error", `Przeszukanie: ${SEARCH_STATUS[search.status]}.`, [search.error]));
+    return;
+  }
+  const result = search.result;
+  const errorBox = el("div");
+  const open = (combination, button) => openCombination(search, combination, button, errorBox);
+  app.append(searchBest(search, open), errorBox);
+  if (result.varied.length === 2) app.append(heatmap(result, open));
+  app.append(combinationsTable(result, open));
+}
+
+function searchHeader(search) {
+  const s = search.spec.strategy;
+  return el("p", { class: "muted" },
+    `${s.asset} · ${s.timeframe} · ${s.start} – ${s.end} · metryka: ${METRIC_NAMES[search.spec.metric]}`,
+    search.spec.train_end ? ` · trening do ${search.spec.train_end}` : "",
+    ` · uruchomiono ${new Date(search.created_at).toLocaleString("pl-PL")}`);
+}
+
+function paramsText(result, params) {
+  const shown = result.varied.length ? result.varied : Object.keys(params);
+  const byId = Object.fromEntries(result.parameters.map((p) => [p.id, p]));
+  return shown.map((id) => `${paramName(byId[id])} = ${number(params[id])}`).join(", ");
+}
+
+function metricRow(label, m) {
+  if (!m) return el("tr", {}, el("td", {}, label), el("td", { colspan: "4" }, "–"));
+  if (m.error) return el("tr", {}, el("td", {}, label), el("td", { colspan: "4", class: "down" }, toPolish(m.error)));
+  return el("tr", {},
+    el("td", {}, label),
+    el("td", { class: `num ${signClass(m.total_return_pct)}` }, pct(m.total_return_pct)),
+    el("td", { class: `num ${signClass(m.max_drawdown_pct)}` }, pct(m.max_drawdown_pct)),
+    el("td", { class: "num" }, String(m.num_trades)),
+    el("td", { class: `num ${signClass(m.buy_and_hold_pct)}` }, pct(m.buy_and_hold_pct)));
+}
+
+function searchBest(search, open) {
+  const result = search.result;
+  const failed = result.combinations.filter((c) => c.error).length;
+  if (result.best === null) {
+    return notice("error", "Żadna kombinacja nie dała się policzyć.",
+      [result.combinations[0]?.error].filter(Boolean));
+  }
+  const best = result.combinations[result.best];
+  const [trainStart, trainEnd] = result.train;
+  const button = el("button", { onclick: () => open(best, button) }, "Backtest na całym okresie");
+  return el("section", { class: "card" },
+    el("h2", {}, "Najlepsza kombinacja"),
+    el("p", {}, el("strong", {}, paramsText(result, best.params))),
+    el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, [["Część"], ["Zwrot", "num"], ["Maks. obsunięcie", "num"],
+        ["Transakcje", "num"], ["Kup i trzymaj", "num"]].map(([h, c]) => el("th", { class: c }, h)))),
+      el("tbody", {},
+        metricRow(result.test ? `Trening ${trainStart} – ${trainEnd}` : `${trainStart} – ${trainEnd}`, best.metrics),
+        result.test ? metricRow(`Test ${result.test[0]} – ${result.test[1]}`, result.test_metrics) : null))),
+    result.test ? el("p", { class: "muted small" },
+      "Wynik testu to uczciwsza ocena: parametrów nie wybierano na tych danych.") : null,
+    failed ? el("p", { class: "muted small" }, `Kombinacji, których nie dało się policzyć: ${failed} (w tabeli z opisem błędu).`) : null,
+    el("div", { class: "actions" }, button));
+}
+
+// Two varied parameters: a grid colored by the search metric.
+function heatmap(result, open) {
+  const [xId, yId] = result.varied;
+  const byId = Object.fromEntries(result.parameters.map((p) => [p.id, p]));
+  const xs = [...new Set(result.combinations.map((c) => c.params[xId]))];
+  const ys = [...new Set(result.combinations.map((c) => c.params[yId]))];
+  const cell = new Map(result.combinations.map((c) => [`${c.params[xId]}|${c.params[yId]}`, c]));
+  const value = (c) => c.metrics ? c.metrics[result.metric] : null;
+  const scale = Math.max(...result.combinations.map((c) => Math.abs(value(c) ?? 0)), 1e-9);
+  const best = result.combinations[result.best];
+  const format = (v) => result.metric === "total_return_pct" ? pct(v) : number2.format(v);
+  return el("section", { class: "card" },
+    el("h2", {}, `Mapa: ${METRIC_NAMES[result.metric]}`),
+    el("p", { class: "muted small" },
+      "Szeroki obszar dobrych wyników oznacza strategię odporną na zmianę parametrów; pojedyncze jasne pole to raczej przypadek. Kliknij pole, żeby policzyć backtest."),
+    el("div", { class: "table-wrap" }, el("table", { class: "heatmap" },
+      el("thead", {}, el("tr", {},
+        el("th", {}, `${paramName(byId[yId])} \\ ${paramName(byId[xId])}`),
+        xs.map((x) => el("th", { class: "num" }, number(x))))),
+      el("tbody", {}, ys.map((y) => el("tr", {},
+        el("th", { class: "num" }, number(y)),
+        xs.map((x) => {
+          const c = cell.get(`${x}|${y}`);
+          const v = c ? value(c) : null;
+          const alpha = v === null ? 0 : Math.min(Math.abs(v) / scale, 1) * 0.75 + 0.08;
+          const color = v === null ? "transparent" : v >= 0 ? `rgba(8,153,129,${alpha})` : `rgba(242,54,69,${alpha})`;
+          return el("td", {
+            class: `num clickable${c === best ? " best" : ""}`,
+            style: `background:${color}`,
+            title: c?.error ? toPolish(c.error) : "Policz backtest z tymi parametrami",
+            onclick: (event) => c && !c.error && open(c, event.target),
+          }, c?.error ? "błąd" : v === null ? "–" : format(v));
+        })))))));
+}
+
+const TABLE_ROWS = 100;
+
+function combinationsTable(result, open) {
+  const ids = result.varied.length ? result.varied : result.parameters.map((p) => p.id);
+  const byId = Object.fromEntries(result.parameters.map((p) => [p.id, p]));
+  const columns = [
+    ...ids.map((id) => ({ title: paramName(byId[id]), key: (c) => c.params[id], format: number })),
+    { title: "Zwrot", key: (c) => c.metrics?.total_return_pct, format: pct, sign: true },
+    { title: "Maks. obsunięcie", key: (c) => c.metrics?.max_drawdown_pct, format: pct, sign: true },
+    { title: "Zwrot / |DD|", key: (c) => c.metrics?.return_over_drawdown, format: (v) => number2.format(v) },
+    { title: "Transakcje", key: (c) => c.metrics?.num_trades, format: String },
+  ];
+  let sortBy = ids.length + (result.metric === "total_return_pct" ? 0 : 2);
+  let descending = true;
+  let showAll = false;
+  const body = el("tbody");
+  const head = el("tr");
+  const more = el("div", { class: "actions" });
+
+  function draw() {
+    const key = columns[sortBy].key;
+    const sorted = [...result.combinations].sort((a, b) => {
+      const va = key(a), vb = key(b);
+      if (va == null || vb == null) return (va == null) - (vb == null);  // empty last
+      return descending ? vb - va : va - vb;
+    });
+    head.replaceChildren(...columns.map((column, i) => el("th", {
+      class: "num clickable", title: "Sortuj",
+      onclick: () => { descending = sortBy === i ? !descending : true; sortBy = i; draw(); },
+    }, column.title, sortBy === i ? (descending ? " ▼" : " ▲") : "")), el("th"));
+    const shown = showAll ? sorted : sorted.slice(0, TABLE_ROWS);
+    body.replaceChildren(...shown.map((c) => {
+      const button = el("button", { class: "secondary small", onclick: () => open(c, button) }, "Backtest");
+      return el("tr", {},
+        columns.map((column, i) => {
+          const v = column.key(c);
+          if (c.error && i >= ids.length) {
+            return i === ids.length ? el("td", { colspan: "4", class: "down small" }, toPolish(c.error)) : null;
+          }
+          return el("td", { class: `num ${column.sign ? signClass(v) : ""}` }, v == null ? "–" : column.format(v));
+        }),
+        el("td", {}, c.error ? null : button));
+    }));
+    more.replaceChildren(sorted.length > TABLE_ROWS && !showAll
+      ? el("button", { class: "secondary", onclick: () => { showAll = true; draw(); } },
+        `Pokaż wszystkie (${sorted.length})`)
+      : null);
+  }
+
+  draw();
+  return el("section", { class: "card" },
+    el("h2", {}, `Wszystkie kombinacje (${result.combinations.length})`),
+    el("p", { class: "muted small" },
+      result.test ? "Wyniki z części treningowej. Kliknij nagłówek, żeby sortować." : "Kliknij nagłówek, żeby sortować."),
+    el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, head), body)),
+    more);
+}
+
+// A combination as a normal run over the whole window of the search.
+async function openCombination(search, combination, button, errorBox) {
+  const strategy = strategyWith(search.spec.strategy, search.result.parameters, combination.params);
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Liczę…";
+  const { ok, data } = await api("POST", "/api/backtest", {
+    strategy,
+    input_text: `Przeszukanie #${search.id}: ${paramsText(search.result, combination.params)}`,
+  });
+  if (ok) {
+    window.location.hash = `#/wynik/${data.run_id}`;
+    return;
+  }
+  button.disabled = false;
+  button.textContent = label;
+  errorBox.replaceChildren(notice("error", "Nie udało się policzyć backtestu:", data.errors));
+}
+
+async function renderSearches(pageParam) {
+  const page = Math.max(1, Number(pageParam || 1));
+  const hash = window.location.hash;
+  app.append(el("h1", {}, "Przeszukania"), el("p", { class: "loading" }, "Wczytuję…"));
+  const { ok, data } = await api(
+    "GET", `/api/searches?limit=${HISTORY_PAGE}&offset=${(page - 1) * HISTORY_PAGE}`);
+  if (window.location.hash !== hash) return;
+  app.replaceChildren(el("h1", {}, "Przeszukania"));
+  if (!ok) {
+    app.append(notice("error", "Nie udało się wczytać przeszukań:", data.errors));
+    return;
+  }
+  if (data.total === 0) {
+    app.append(el("section", { class: "card" },
+      el("p", {}, "Nie ma jeszcze przeszukań. Uruchom je przyciskiem „Przeszukaj parametry” na ekranie wyniku."),
+      el("a", { href: "#/historia" }, "Historia wyników →")));
+    return;
+  }
+  const pages = Math.ceil(data.total / HISTORY_PAGE);
+  if (data.searches.length === 0) {
+    window.location.hash = `#/przeszukania/${pages}`;
+    return;
+  }
+  const first = (page - 1) * HISTORY_PAGE + 1;
+  app.append(el("section", { class: "card" },
+    el("div", { class: "table-wrap" },
+      el("table", {},
+        el("thead", {}, el("tr", {},
+          [["#"], ["Uruchomiono"], ["Symbol"], ["Kombinacje", "num"], ["Najlepszy zwrot", "num"],
+            ["Test", "num"], ["Status"]].map(([h, className]) => el("th", { class: className }, h)))),
+        el("tbody", {}, data.searches.map(searchRow)))),
+    el("div", { class: "actions pager" },
+      el("button", {
+        class: "secondary", disabled: page <= 1,
+        onclick: () => { window.location.hash = `#/przeszukania/${page - 1}`; },
+      }, "← Nowsze"),
+      el("span", { class: "muted small" }, `${first}–${first + data.searches.length - 1} z ${data.total}`),
+      el("button", {
+        class: "secondary", disabled: page >= pages,
+        onclick: () => { window.location.hash = `#/przeszukania/${page + 1}`; },
+      }, "Starsze →"))));
+}
+
+function searchRow(search) {
+  const s = search.spec.strategy;
+  const best = search.summary?.best?.metrics;
+  const test = search.summary?.test_metrics;
+  const testReturn = test && !test.error ? test.total_return_pct : null;
+  return el("tr", {
+    class: "clickable",
+    title: search.error ? toPolish(search.error) : "Pokaż przeszukanie",
+    onclick: () => { window.location.hash = `#/przeszukanie/${search.id}`; },
+  },
+    el("td", {}, String(search.id)),
+    el("td", { class: "when" }, new Date(search.created_at).toLocaleString("pl-PL")),
+    el("td", {}, `${s.asset} ${s.timeframe}`),
+    el("td", { class: "num" }, String(search.total)),
+    el("td", { class: `num ${best ? signClass(best.total_return_pct) : ""}` }, best ? pct(best.total_return_pct) : "–"),
+    el("td", { class: `num ${testReturn !== null ? signClass(testReturn) : ""}` }, testReturn !== null ? pct(testReturn) : "–"),
+    el("td", {}, search.status === "done" ? el("span", { class: "muted" }, "gotowe")
+      : search.status === "running" ? el("span", { class: "badge check" }, `${search.done}/${search.total}`)
+        : el("span", { class: search.status === "queued" ? "badge check" : "badge missing" },
+          SEARCH_STATUS[search.status])));
 }
 
 window.addEventListener("hashchange", route);
