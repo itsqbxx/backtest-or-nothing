@@ -333,7 +333,7 @@ def create_app(
     @app.post("/api/searches/parameters")
     def search_parameters(request: DescribeRequest) -> dict[str, Any]:
         """The parameters a search of this strategy can vary, and the search limits."""
-        _validate(request.strategy)
+        strategy = _validate(request.strategy)
         parameters = searching.find_parameters(request.strategy)
         return {
             "parameters": [
@@ -347,7 +347,7 @@ def create_app(
                 for p in parameters
             ],
             "metrics": list(searching.METRICS),
-            "max_combinations": searching.MAX_SEARCH_COMBINATIONS,
+            "max_combinations": searching.max_combinations(strategy),
         }
 
     @app.post("/api/searches", status_code=202)

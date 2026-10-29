@@ -86,7 +86,9 @@ the best combination (`total_return_pct` or `return_over_drawdown`) and optional
 `train_end`: the grid then runs only up to that day, and the best combination is run once on
 the rest of the window. Parameters are named after the base strategy: `sma(15)` (a period,
 changed everywhere it is used), `value 30 vs rsi(14)` (a constant in the conditions),
-`stop_loss_pct`, `take_profit_pct`. At most 5000 combinations. It prints the ten best
+`stop_loss_pct`, `take_profit_pct`. A search may do at most about 5 minutes of work:
+combinations x window candles up to 250 million (e.g. about 5 200 combinations on 500 days
+of 15m), and never more than 50 000 combinations. It prints the ten best
 combinations and the test result.
 
 ### From a text to a strategy

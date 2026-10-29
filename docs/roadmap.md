@@ -241,6 +241,22 @@ test split, walk-forward, multiple assets. Warnings (e.g. too few trades) were d
   both levels, and each needs one Binance request (about 0.2-0.3 s); 75 combinations on
   SOLUSDT 4h with 1-5 % stops took 17 s, almost all of it downloading. Options: download a
   few candles at once, or keep the 1m candles on disk.
+- Search limit (decided with the user on 2026-10-29): a work budget of 250 million
+  combinations x window candles, about 4-5 minutes on any interval, and at most 50 000
+  combinations (every one is stored and sent to the browser).
+- Search on several CPU cores (later, asked by the user on 2026-10-29): one search uses one
+  core today. Run the combinations in N-1 worker processes at a lower priority (`nice`), so
+  one core stays free and the site and normal backtests stay responsive; about 2.5-3x faster
+  on 4 cores, same results. The worker count is a named setting. Open point: the processes
+  must share the 1m candles of rule 19 instead of downloading them each.
+- Search ranges proposed by the language model (asked by the user on 2026-10-29): a button
+  on the search form asks DeepSeek for sensible ranges of the strategy's parameters (e.g.
+  SMA 5-50 step 5 for a fast average, RSI thresholds 20-40, stop loss 2-10 %), within the
+  work budget, with a short reason for each. Like a translation, it only proposes: the
+  ranges fill the form, stay editable, and nothing runs until the user presses Start; the
+  model never sees results, so it cannot pick ranges around the best ones. Open points: the
+  prompt (timeframe, indicator, window length as input), a validation of the answer like
+  `validate_spec`, recorded answers for the tests, and the cost per click.
 - Walk-forward testing: the split repeated on rolling windows.
 - Multiple assets (moved from Stage 4): open decision, a shared-capital portfolio or the
   same strategy on several assets side by side.

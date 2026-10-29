@@ -462,7 +462,7 @@ def test_search_parameters_of_a_strategy(store):
         ("value 90 vs close", "value", 90),
     ]
     assert body["metrics"] == ["total_return_pct", "return_over_drawdown"]
-    assert body["max_combinations"] == 5000
+    assert body["max_combinations"] == 50_000  # 5 daily candles: the fixed cap
 
 
 def test_search_runs_and_stores_every_combination(store):

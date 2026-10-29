@@ -23,11 +23,20 @@ import pandas as pd
 
 from backtester import data, pipeline
 from backtester.engine import BacktestResult
-from backtester.schema import Strategy, StrategyValidationError, parse_strategy
+from backtester.schema import (
+    CANDLES_PER_DAY,
+    Strategy,
+    StrategyValidationError,
+    parse_strategy,
+)
 
-# Most combinations one search may run. One backtest takes about 50 ms on the largest window
-# (50 000 candles of 15m), so a full search stays within a few minutes.
-MAX_SEARCH_COMBINATIONS = 5000
+# How much work one search may do, as combinations x window candles (decided with the user
+# on 2026-10-29: at most about 5 minutes). The engine needs about 1 microsecond per candle
+# (measured: 50 ms for 50 000 candles of 15m, 1.3 ms for 1 400 of 1d), so this is about
+# 4-5 minutes on any interval; 1m candles for rule 19 come on top.
+MAX_SEARCH_CANDLE_STEPS = 250_000_000
+# Most combinations whatever the window: every one is stored and sent to the browser.
+MAX_SEARCH_COMBINATIONS = 50_000
 # Metrics that pick the best combination. return_over_drawdown = total return / |max
 # drawdown|; it is undefined (None, ranked last) when there is no drawdown.
 METRICS = ("total_return_pct", "return_over_drawdown")
@@ -168,10 +177,11 @@ def validate_spec(spec: Any) -> tuple[Strategy, tuple[Parameter, ...], dict[str,
             errors.append(f"ranges.{id_}: {exc}")
 
     count = math.prod(len(v) for v in values.values())
-    if count > MAX_SEARCH_COMBINATIONS:
+    limit = max_combinations(strategy)
+    if count > limit:
         errors.append(
             f"the ranges give {count} combinations, more than the maximum "
-            f"{MAX_SEARCH_COMBINATIONS}; use fewer values or larger steps"
+            f"{limit}; use fewer values or larger steps"
         )
     train_end = spec.get("train_end")
     if train_end is not None:
@@ -189,6 +199,13 @@ def validate_spec(spec: Any) -> tuple[Strategy, tuple[Parameter, ...], dict[str,
     if errors:
         raise SearchSpecError(errors)
     return strategy, parameters, values
+
+
+def max_combinations(strategy: Strategy) -> int:
+    """Most combinations a search of this strategy may run: the work budget over the
+    candles of its window, and never more than MAX_SEARCH_COMBINATIONS."""
+    candles = ((strategy.end - strategy.start).days + 1) * CANDLES_PER_DAY[strategy.timeframe]
+    return min(MAX_SEARCH_COMBINATIONS, MAX_SEARCH_CANDLE_STEPS // candles)
 
 
 def strategy_with(base: dict[str, Any], parameters, params: dict[str, float]) -> dict[str, Any]:

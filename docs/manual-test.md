@@ -66,8 +66,9 @@ Tick each item; anything that does not match is a bug.
 ## Parameter search
 
 - [ ] From the SOL SMA15/SMA30 result: SMA (było 15) 5–30 step 5, SMA (było 30) 20–60 step
-      10 shows "Kombinacji: 30 (limit 5000)"; a step of 0 marks the row red and disables
-      **Start**; 1–100 step 1 on both shows the limit in red.
+      10 shows "Kombinacji: 30 (limit 50000)"; a step of 0 marks the row red and disables
+      **Start**; 1–300 step 1 on both (90 000) shows the limit in red. On a 15m window the
+      limit is smaller (250 million / the window candles).
 - [ ] With **Podziel okres** checked the date is about 70 % into the window and can be
       changed; **Start** opens `#/przeszukanie/<id>` with a progress bar, then the result.
 - [ ] The result shows the best combination with Trening and Test rows, a heatmap (best cell

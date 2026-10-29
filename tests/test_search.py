@@ -8,9 +8,11 @@ from test_engine import ABOVE_100, BELOW_90, BOTH, START, cond, day, minutes, se
 from backtester.engine import run_backtest
 from backtester.schema import parse_strategy
 from backtester.search import (
+    MAX_SEARCH_CANDLE_STEPS,
     MAX_SEARCH_COMBINATIONS,
     SearchSpecError,
     find_parameters,
+    max_combinations,
     range_values,
     run_search,
     strategy_with,
@@ -127,11 +129,11 @@ def spec(ranges=None, **overrides) -> dict:
         (
             spec(
                 {
-                    "sma(2)": {"from": 1, "to": 100, "step": 1},
-                    "sma(3)": {"from": 1, "to": 100, "step": 1},
+                    "sma(2)": {"from": 1, "to": 300, "step": 1},
+                    "sma(3)": {"from": 1, "to": 300, "step": 1},
                 }
             ),
-            f"10000 combinations, more than the maximum {MAX_SEARCH_COMBINATIONS}",
+            f"90000 combinations, more than the maximum {MAX_SEARCH_COMBINATIONS}",
         ),
         (spec(train_end="2024-01-05"), "must fall after the start"),
         (spec(train_end="5.01.2024"), "train_end must be a date"),
@@ -144,6 +146,19 @@ def test_invalid_specs_list_the_problem(bad, message):
     with pytest.raises(SearchSpecError) as info:
         validate_spec(bad)
     assert any(message in error for error in info.value.errors), info.value.errors
+
+
+def test_long_windows_allow_fewer_combinations():
+    # 500 days of 15m candles: 48 000 candles, so the work budget allows 5 208 combinations.
+    strategy = {**strategy_json(5, SMA, SMA_EXIT), "timeframe": "15m", "end": "2025-05-14"}
+    assert max_combinations(parse_strategy(strategy)) == MAX_SEARCH_CANDLE_STEPS // 48_000
+    ranges = {
+        "sma(2)": {"from": 1, "to": 80, "step": 1},
+        "sma(3)": {"from": 1, "to": 80, "step": 1},
+    }
+    with pytest.raises(SearchSpecError, match="6400 combinations, more than the maximum 5208"):
+        validate_spec(spec(ranges, strategy=strategy))
+    assert max_combinations(parse_strategy(strategy_json(5, SMA, SMA_EXIT))) == 50_000
 
 
 def test_parameters_without_a_range_keep_their_value():
