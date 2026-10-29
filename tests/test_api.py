@@ -445,3 +445,81 @@ def test_frontend_files_are_revalidated_on_every_load(store):
     assert first.headers["cache-control"] == "no-cache"
     again = http.get("/app.js", headers={"If-None-Match": first.headers["etag"]})
     assert again.status_code == 304
+
+
+SEARCH = {
+    "strategy": STRATEGY,
+    "ranges": {"value 100 vs close": {"from": 100, "to": 115, "step": 15}},
+    "metric": "total_return_pct",
+}
+
+
+def test_search_parameters_of_a_strategy(store):
+    response = client(store).post("/api/searches/parameters", json={"strategy": STRATEGY})
+    body = response.json()
+    assert [(p["id"], p["kind"], p["current"]) for p in body["parameters"]] == [
+        ("value 100 vs close", "value", 100),
+        ("value 90 vs close", "value", 90),
+    ]
+    assert body["metrics"] == ["total_return_pct", "return_over_drawdown"]
+    assert body["max_combinations"] == 5000
+
+
+def test_search_runs_and_stores_every_combination(store):
+    http = client(store, background_searches=False)
+    response = http.post("/api/searches", json=SEARCH)
+    assert response.status_code == 202
+    assert response.json()["total"] == 2
+
+    search = http.get(f"/api/searches/{response.json()['search_id']}").json()
+    assert (search["status"], search["done"], search["total"]) == ("done", 2, 2)
+    assert search["engine_version"] == ENGINE_VERSION
+    assert search["spec"]["ranges"] == SEARCH["ranges"]
+    result = search["result"]
+    assert [c["params"] for c in result["combinations"]] == [
+        {"value 100 vs close": 100, "value 90 vs close": 90},
+        {"value 100 vs close": 115, "value 90 vs close": 90},
+    ]
+    assert result["varied"] == ["value 100 vs close"]
+    assert search["summary"]["best"]["params"] == result["combinations"][result["best"]]["params"]
+
+    listed = http.get("/api/searches").json()
+    assert listed["total"] == 1
+    assert listed["searches"][0]["summary"] == search["summary"]
+    assert "result" not in listed["searches"][0]
+
+
+def test_invalid_search_is_refused_and_not_stored(store):
+    bad = {**SEARCH, "ranges": {"sma(9)": {"from": 1, "to": 2, "step": 1}}}
+    response = client(store, background_searches=False).post("/api/searches", json=bad)
+    assert response.status_code == 422
+    assert "unknown parameter 'sma(9)'" in response.json()["errors"][0]
+    assert store.count_searches() == 0
+
+
+def test_search_data_error_is_stored(store):
+    http = client(store, background_searches=False,
+                  load_candles=failing_loader(BinanceError("HTTP 451")))
+    search_id = http.post("/api/searches", json=SEARCH).json()["search_id"]
+    search = http.get(f"/api/searches/{search_id}").json()
+    assert search["status"] == "error"
+    assert "Binance is unavailable" in search["error"]
+
+
+def test_search_runs_in_the_background(store):
+    app = api.create_app(store=store, settings_path=SETTINGS, load_candles=fake_candles,
+                         load_minute_candles=no_minute_candles, translate=fake_translate())
+    http = TestClient(app)
+    search_id = http.post("/api/searches", json=SEARCH).json()["search_id"]
+    app.state.search_runner.join()
+    assert http.get(f"/api/searches/{search_id}").json()["status"] == "done"
+
+
+def test_unknown_search_is_404(store):
+    assert client(store).get("/api/searches/7").status_code == 404
+
+
+def test_unfinished_searches_are_interrupted_when_the_server_starts(store):
+    search_id = store.add_search(spec=SEARCH, total=2, engine_version=ENGINE_VERSION)
+    search = client(store).get(f"/api/searches/{search_id}").json()
+    assert search["status"] == "interrupted"

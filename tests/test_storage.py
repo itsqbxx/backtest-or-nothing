@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from backtester.data import candles_sha256
-from backtester.storage import MAX_LIST_LIMIT, RunStore, StorageError
+from backtester.storage import DB_SCHEMA_VERSION, MAX_LIST_LIMIT, RunStore, StorageError
 
 STRATEGY = {"schema_version": 1, "asset": "SOLUSDT"}
 SUMMARY = {"total_return_pct": 364.17, "num_trades": 15}
@@ -116,7 +116,8 @@ def test_database_from_a_newer_program_is_refused(tmp_path):
     conn = sqlite3.connect(path)
     conn.execute("PRAGMA user_version = 99")
     conn.close()
-    with pytest.raises(StorageError, match="schema version 99 is newer than this program's 2"):
+    message = f"schema version 99 is newer than this program's {DB_SCHEMA_VERSION}"
+    with pytest.raises(StorageError, match=message):
         RunStore(path)
 
 
@@ -178,7 +179,8 @@ def test_version_1_database_is_migrated_and_old_runs_count_as_approved(tmp_path)
     )
     new_id = ok_run(store, approved=False)
     assert store.get(new_id).approved is False
-    assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == 2
+    version = sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0]
+    assert version == DB_SCHEMA_VERSION
 
 
 def test_new_and_migrated_databases_have_the_same_schema(tmp_path):
@@ -193,7 +195,10 @@ def test_new_and_migrated_databases_have_the_same_schema(tmp_path):
     RunStore(migrated)
 
     def schema(path):
-        return sqlite3.connect(path).execute("PRAGMA table_info(runs)").fetchall()
+        conn = sqlite3.connect(path)
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        tables = [row[0] for row in rows]
+        return {table: conn.execute(f"PRAGMA table_info({table})").fetchall() for table in tables}
 
     assert schema(fresh) == schema(migrated)
 
@@ -212,3 +217,61 @@ def test_candles_sha256_changes_with_any_value():
     changed.iloc[1, 3] = 2.5
     assert candles_sha256(changed) != digest
     assert candles_sha256(candles.iloc[:2]) != digest
+
+
+SPEC = {"strategy": {"asset": "SOLUSDT"}, "ranges": {}, "metric": "total_return_pct"}
+
+
+def test_search_goes_from_queued_to_done(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite3")
+    search_id = store.add_search(spec=SPEC, total=30, engine_version="1.2.0", now=NOW)
+    queued = store.get_search(search_id)
+    assert (queued.status, queued.done, queued.total, queued.spec) == ("queued", 0, 30, SPEC)
+    assert queued.created_at == NOW
+
+    store.start_search(search_id)
+    store.search_progress(search_id, 12)
+    assert (store.get_search(search_id).status, store.get_search(search_id).done) == (
+        "running", 12
+    )
+    store.finish_search(search_id, {"best": 1}, {"combinations": []}, "ab" * 32)
+
+    done = store.get_search(search_id)
+    assert (done.status, done.done, done.summary, done.result) == (
+        "done", 30, {"best": 1}, {"combinations": []}
+    )
+    assert done.data_sha256 == "ab" * 32
+    (listed,) = store.list_searches()
+    assert (listed.id, listed.summary) == (search_id, {"best": 1})
+    assert not hasattr(listed, "result")
+    assert store.count_searches() == 1
+
+
+def test_search_steps_need_the_right_state(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite3")
+    search_id = store.add_search(spec=SPEC, total=1, engine_version="1.2.0")
+    with pytest.raises(StorageError, match="is not running"):
+        store.search_progress(search_id, 1)
+    store.fail_search(search_id, "Binance is unavailable")
+    assert store.get_search(search_id).status == "error"
+    with pytest.raises(StorageError, match="is not queued"):
+        store.start_search(search_id)
+    with pytest.raises(StorageError, match="does not exist"):
+        store.start_search(999)
+    assert store.get_search(999) is None
+
+
+def test_unfinished_searches_are_interrupted(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite3")
+    queued = store.add_search(spec=SPEC, total=1, engine_version="1.2.0")
+    running = store.add_search(spec=SPEC, total=1, engine_version="1.2.0")
+    finished = store.add_search(spec=SPEC, total=1, engine_version="1.2.0")
+    store.start_search(running)
+    store.start_search(finished)
+    store.finish_search(finished, {}, {}, "ab" * 32)
+
+    assert store.interrupt_searches() == 2
+    assert [store.get_search(i).status for i in (queued, running, finished)] == [
+        "interrupted", "interrupted", "done"
+    ]
+    assert "server stopped" in store.get_search(queued).error

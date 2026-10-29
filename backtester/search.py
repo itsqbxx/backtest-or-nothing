@@ -333,3 +333,41 @@ def _num(value: float) -> str:
 
 def _is_number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def result_json(result: SearchResult) -> dict[str, Any]:
+    """The whole result as JSON: every combination, the best one and the test part."""
+    return {
+        "parameters": [
+            {
+                "id": p.id,
+                "kind": p.kind,
+                "current": p.current,
+                "places": list(p.places),
+                "indicator": p.indicator,
+            }
+            for p in result.parameters
+        ],
+        "varied": list(result.varied),
+        "metric": result.metric,
+        "train": [str(day) for day in result.train],
+        "test": None if result.test is None else [str(day) for day in result.test],
+        "combinations": [
+            {"params": c.params, "metrics": c.metrics, "error": c.error}
+            for c in result.combinations
+        ],
+        "best": result.best,
+        "test_metrics": result.test_metrics,
+    }
+
+
+def summary_json(result: SearchResult) -> dict[str, Any]:
+    """The headline of a result, for the history list: the best combination and the test."""
+    best = None if result.best is None else result.combinations[result.best]
+    return {
+        "metric": result.metric,
+        "combinations": len(result.combinations),
+        "failed": sum(1 for c in result.combinations if c.error is not None),
+        "best": None if best is None else {"params": best.params, "metrics": best.metrics},
+        "test_metrics": result.test_metrics,
+    }

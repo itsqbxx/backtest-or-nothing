@@ -9,12 +9,18 @@ Every strategy goes through ``schema.parse_strategy``; the Polish read-back come
 (/api/parse) is run at once and stored unapproved; /api/backtest and /api/runs/{id}/approve
 store the user's approval. Times in responses are UNIX seconds (UTC), the format the chart
 library expects.
+
+A parameter search (/api/searches) is stored queued and run on one background thread, one
+search at a time; its progress and result are read from the database.
 """
 
 from __future__ import annotations
 
 import json
+import logging
+import queue
 import threading
+import time
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -29,6 +35,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from backtester import data, pipeline
+from backtester import search as searching
 from backtester import translate as translator
 from backtester.describe import describe
 from backtester.engine import ENGINE_VERSION, WARMUP_BARS, BacktestResult
@@ -39,6 +46,8 @@ from backtester.storage import (
     Run,
     RunStore,
     RunSummary,
+    Search,
+    SearchSummary,
     StorageError,
 )
 
@@ -50,7 +59,11 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 # Longest backtest window a request may ask for (about ten years of daily candles).
 MAX_WINDOW_DAYS = 3660
 
+# A running search writes its progress to the database at most this often.
+SEARCH_PROGRESS_INTERVAL_S = 0.5
+
 CandleLoader = Callable[..., pd.DataFrame]
+_log = logging.getLogger(__name__)
 Translator = Callable[[str], translator.Translation]
 
 
@@ -71,6 +84,13 @@ class BacktestRequest(_Body):
     input_text: str | None = Field(default=None, max_length=translator.MAX_TEXT_CHARS)
 
 
+class SearchRequest(_Body):
+    strategy: dict[str, Any]
+    ranges: dict[str, Any]
+    metric: str
+    train_end: str | None = None
+
+
 class ApiError(Exception):
     def __init__(self, status_code: int, errors: list[str], run_id: int | None = None):
         self.status_code = status_code
@@ -86,12 +106,18 @@ def create_app(
     load_candles: CandleLoader = data.load_candles,
     load_minute_candles: pipeline.MinuteLoader = data.load_minute_candles,
     translate: Translator = translator.translate,
+    background_searches: bool = True,
 ) -> FastAPI:
-    """Build the app. The keyword arguments exist so tests can run without network or files."""
+    """Build the app. The keyword arguments exist so tests can run without network or files.
+
+    With ``background_searches`` False a search runs inside the request that starts it.
+    """
     store = store if store is not None else RunStore(DEFAULT_DB_PATH)
     settings = _load_settings(settings_path)
     cache_locks = _CacheLocks()
     app = FastAPI(title="Backtest or Nothing", version=ENGINE_VERSION)
+    # Searches left queued or running belong to a server that stopped: they never finish.
+    store.interrupt_searches()
 
     @app.exception_handler(ApiError)
     def _api_error(_: Request, exc: ApiError) -> JSONResponse:
@@ -161,6 +187,54 @@ def create_app(
             "data_sha256": sha,
             **payload,
         }
+
+    def run_search_job(search_id: int) -> None:
+        """Run a queued search and store its result or its error."""
+        spec = store.get_search(search_id).spec
+        store.start_search(search_id)
+        last_write = 0.0
+
+        def progress(done: int, total: int) -> None:
+            nonlocal last_write
+            if done < total and time.monotonic() - last_write < SEARCH_PROGRESS_INTERVAL_S:
+                return
+            last_write = time.monotonic()
+            store.search_progress(search_id, done)
+
+        try:
+            strategy, _, _ = searching.validate_spec(spec)
+            with cache_locks.get(strategy.asset, strategy.timeframe):
+                candles = load_candles(
+                    strategy.asset,
+                    strategy.timeframe,
+                    strategy.start,
+                    strategy.end,
+                    warmup_bars=WARMUP_BARS,
+                    cache_dir=cache_dir,
+                    allow_gaps=True,
+                )
+            result = searching.run_search(
+                spec, candles, load_minutes=load_minute_candles, progress=progress
+            )
+        except (data.BinanceError, httpx.HTTPError) as exc:
+            store.fail_search(search_id, f"Binance is unavailable: {exc}")
+            return
+        except (data.DataError, ValueError) as exc:
+            store.fail_search(search_id, str(exc))
+            return
+        except Exception as exc:  # the runner thread must survive any bug in one search
+            _log.exception("search %s failed", search_id)
+            store.fail_search(search_id, f"unexpected error: {exc}")
+            return
+        store.finish_search(
+            search_id,
+            searching.summary_json(result),
+            searching.result_json(result),
+            result.data_sha256,
+        )
+
+    runner = _SearchRunner(run_search_job) if background_searches else None
+    app.state.search_runner = runner
 
     @app.exception_handler(RequestValidationError)
     def _bad_request(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -255,6 +329,69 @@ def create_app(
         if not found:
             raise ApiError(404, [f"run {run_id} not found"])
         return {"run_id": run_id, "approved": True}
+
+    @app.post("/api/searches/parameters")
+    def search_parameters(request: DescribeRequest) -> dict[str, Any]:
+        """The parameters a search of this strategy can vary, and the search limits."""
+        _validate(request.strategy)
+        parameters = searching.find_parameters(request.strategy)
+        return {
+            "parameters": [
+                {
+                    "id": p.id,
+                    "kind": p.kind,
+                    "current": p.current,
+                    "places": list(p.places),
+                    "indicator": p.indicator,
+                }
+                for p in parameters
+            ],
+            "metrics": list(searching.METRICS),
+            "max_combinations": searching.MAX_SEARCH_COMBINATIONS,
+        }
+
+    @app.post("/api/searches", status_code=202)
+    def start_search(request: SearchRequest) -> dict[str, Any]:
+        """Validate and queue a search; poll GET /api/searches/{id} for progress."""
+        spec = request.model_dump()
+        try:
+            strategy, _, values = searching.validate_spec(spec)
+        except searching.SearchSpecError as exc:
+            raise ApiError(422, exc.errors) from None
+        _check_window(strategy.start, strategy.end)
+        total = 1
+        for options in values.values():
+            total *= len(options)
+        search_id = store.add_search(spec=spec, total=total, engine_version=ENGINE_VERSION)
+        if runner is None:
+            run_search_job(search_id)
+        else:
+            runner.submit(search_id)
+        return {"search_id": search_id, "total": total}
+
+    @app.get("/api/searches")
+    def list_searches(limit: int = 20, offset: int = 0) -> dict[str, Any]:
+        if not 1 <= limit <= MAX_LIST_LIMIT or offset < 0:
+            raise ApiError(
+                422, [f"limit must be 1..{MAX_LIST_LIMIT} and offset must not be negative"]
+            )
+        return {
+            "total": store.count_searches(),
+            "searches": [
+                _search_summary_json(s) for s in store.list_searches(limit=limit, offset=offset)
+            ],
+        }
+
+    @app.get("/api/searches/{search_id}")
+    def get_search(search_id: int) -> dict[str, Any]:
+        found = store.get_search(search_id)
+        if found is None:
+            raise ApiError(404, [f"search {search_id} not found"])
+        return {
+            **_search_summary_json(found),
+            "data_sha256": found.data_sha256,
+            "result": found.result,
+        }
 
     # Registered last: every path the API routes above do not match is a frontend file.
     app.mount("/", _RevalidatedStaticFiles(directory=WEB_DIR, html=True), name="web")
@@ -357,6 +494,37 @@ def result_payload(
     }
 
 
+class _SearchRunner:
+    """Runs queued searches one at a time on a background thread, started on first use."""
+
+    def __init__(self, run: Callable[[int], None]) -> None:
+        self._run = run
+        self._queue: queue.Queue[int] = queue.Queue()
+        self._guard = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def submit(self, search_id: int) -> None:
+        with self._guard:
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._work, name="search", daemon=True)
+                self._thread.start()
+        self._queue.put(search_id)
+
+    def join(self) -> None:
+        """Wait until every submitted search has finished (for tests)."""
+        self._queue.join()
+
+    def _work(self) -> None:
+        while True:
+            search_id = self._queue.get()
+            try:
+                self._run(search_id)
+            except Exception:
+                _log.exception("search %s could not be stored", search_id)
+            finally:
+                self._queue.task_done()
+
+
 class _CacheLocks:
     """One lock per Parquet cache file, so two requests never write the same file at once.
 
@@ -411,6 +579,20 @@ def _summary_json(run: RunSummary) -> dict[str, Any]:
         "strategy": run.strategy,
         "summary": run.summary,
         "error": run.error,
+    }
+
+
+def _search_summary_json(search: SearchSummary | Search) -> dict[str, Any]:
+    return {
+        "id": search.id,
+        "created_at": search.created_at.isoformat(),
+        "status": search.status,
+        "engine_version": search.engine_version,
+        "spec": search.spec,
+        "done": search.done,
+        "total": search.total,
+        "summary": search.summary,
+        "error": search.error,
     }
 
 
