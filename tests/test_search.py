@@ -12,6 +12,7 @@ from backtester.schema import parse_strategy
 from backtester.search import (
     MAX_SEARCH_CANDLE_STEPS,
     MAX_SEARCH_COMBINATIONS,
+    SEARCH_OVERHEAD_CANDLES,
     SearchSpecError,
     find_parameters,
     max_combinations,
@@ -134,11 +135,11 @@ def spec(ranges=None, **overrides) -> dict:
         (
             spec(
                 {
-                    "sma(2)": {"from": 1, "to": 300, "step": 1},
-                    "sma(3)": {"from": 1, "to": 300, "step": 1},
+                    "sma(2)": {"from": 1, "to": 400, "step": 1},
+                    "sma(3)": {"from": 1, "to": 400, "step": 1},
                 }
             ),
-            f"90000 combinations, more than the maximum {MAX_SEARCH_COMBINATIONS}",
+            f"160000 combinations, more than the maximum {MAX_SEARCH_COMBINATIONS}",
         ),
         (spec(train_end="2024-01-05"), "must fall after the start"),
         (spec(train_end="5.01.2024"), "train_end must be a date"),
@@ -162,16 +163,17 @@ def test_invalid_specs_list_the_problem(bad, message):
 
 
 def test_long_windows_allow_fewer_combinations():
-    # 500 days of 15m candles: 48 000 candles, so the work budget allows 5 208 combinations.
+    # 500 days of 15m candles: 48 000 candles plus the overhead of one backtest.
     strategy = {**strategy_json(5, SMA, SMA_EXIT), "timeframe": "15m", "end": "2025-05-14"}
-    assert max_combinations(parse_strategy(strategy)) == MAX_SEARCH_CANDLE_STEPS // 48_000
+    limit = MAX_SEARCH_CANDLE_STEPS // (48_000 + SEARCH_OVERHEAD_CANDLES)
+    assert max_combinations(parse_strategy(strategy)) == limit == 11538
     ranges = {
-        "sma(2)": {"from": 1, "to": 80, "step": 1},
-        "sma(3)": {"from": 1, "to": 80, "step": 1},
+        "sma(2)": {"from": 1, "to": 120, "step": 1},
+        "sma(3)": {"from": 1, "to": 120, "step": 1},
     }
-    with pytest.raises(SearchSpecError, match="6400 combinations, more than the maximum 5208"):
+    with pytest.raises(SearchSpecError, match="14400 combinations, more than the maximum 11538"):
         validate_spec(spec(ranges, strategy=strategy))
-    assert max_combinations(parse_strategy(strategy_json(5, SMA, SMA_EXIT))) == 50_000
+    assert max_combinations(parse_strategy(strategy_json(5, SMA, SMA_EXIT))) == 100_000
 
 
 def test_parameters_without_a_range_keep_their_value():
@@ -355,7 +357,7 @@ def test_walk_forward_budget_counts_every_training_part():
     rounds = walk_forward_rounds(D("2024-01-01"), D("2026-09-26"), 300, 100)
     assert len(rounds) == 7
     assert max_combinations(parse_strategy(strategy), walk_forward) == (
-        MAX_SEARCH_CANDLE_STEPS // (7 * 300 * 24)
+        MAX_SEARCH_CANDLE_STEPS // (7 * (300 * 24 + SEARCH_OVERHEAD_CANDLES))
     )
 
 
@@ -400,7 +402,7 @@ def test_walk_forward_picks_on_each_training_part_and_joins_the_tests():
     assert result.metrics["buy_and_hold_pct"] == pytest.approx((70 / 80 - 1) * 100)
     assert list(result.equity.index) == [day(i) for i in range(3, 8)]
     joined = walk_forward_json(result)
-    assert joined["equity"][0] == [int(day(3).timestamp()), 100000.0]
+    assert joined["equity"][0] == {"time": int(day(3).timestamp()), "value": 100000.0}
     assert len(joined["rounds"]) == 2
 
 

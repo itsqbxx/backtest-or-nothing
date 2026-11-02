@@ -32,13 +32,17 @@ from backtester.schema import (
     parse_strategy,
 )
 
-# How much work one search may do, as combinations x window candles (decided with the user
-# on 2026-10-29: at most about 5 minutes). The engine needs about 1 microsecond per candle
-# (measured: 50 ms for 50 000 candles of 15m, 1.3 ms for 1 400 of 1d), so this is about
-# 4-5 minutes on any interval; 1m candles for rule 19 come on top.
-MAX_SEARCH_CANDLE_STEPS = 250_000_000
-# Most combinations whatever the window: every one is stored and sent to the browser.
-MAX_SEARCH_COMBINATIONS = 50_000
+# How much work one search may do, as backtests x (window candles + SEARCH_OVERHEAD_CANDLES)
+# (decided with the user: at most about 5 minutes). Measured on the server (Intel N150) on
+# 2026-11-02: one backtest costs about 1.7 ms plus 0.42 microseconds per candle (2.2 ms on
+# 1 096 candles of 1d, 22.4 ms on 49 824 candles of 15m), so the budget is about 4-4.5
+# minutes on any interval; 1m candles for rule 19 come on top.
+MAX_SEARCH_CANDLE_STEPS = 600_000_000
+# The fixed cost of one backtest, in candles (1.7 ms / 0.42 microseconds).
+SEARCH_OVERHEAD_CANDLES = 4000
+# Most combinations whatever the window: every one is stored and sent to the browser
+# (about 250 bytes each, 25 MB at the limit before compression).
+MAX_SEARCH_COMBINATIONS = 100_000
 # Metrics that pick the best combination. return_over_drawdown = total return / |max
 # drawdown|; it is undefined (None, ranked last) when there is no drawdown.
 METRICS = ("total_return_pct", "return_over_drawdown")
@@ -240,20 +244,18 @@ def validate_spec(spec: Any) -> tuple[Strategy, tuple[Parameter, ...], dict[str,
 
 
 def max_combinations(strategy: Strategy, walk_forward: dict[str, int] | None = None) -> int:
-    """Most combinations a search of this strategy may run: the work budget over the
-    candles of its window (with walk-forward: of every training part, since each round runs
-    the whole grid), and never more than MAX_SEARCH_COMBINATIONS."""
+    """Most combinations a search of this strategy may run: the work budget over the cost
+    of one combination (with walk-forward: one backtest per round on its training part,
+    since each round runs the whole grid), and never more than MAX_SEARCH_COMBINATIONS."""
+    per_day = CANDLES_PER_DAY[strategy.timeframe]
     if walk_forward is None:
-        days = (strategy.end - strategy.start).days + 1
+        cost = ((strategy.end - strategy.start).days + 1) * per_day + SEARCH_OVERHEAD_CANDLES
     else:
         rounds = walk_forward_rounds(
             strategy.start, strategy.end, walk_forward["train_days"], walk_forward["test_days"]
         )
-        days = len(rounds) * walk_forward["train_days"]
-    return min(
-        MAX_SEARCH_COMBINATIONS,
-        MAX_SEARCH_CANDLE_STEPS // (days * CANDLES_PER_DAY[strategy.timeframe]),
-    )
+        cost = len(rounds) * (walk_forward["train_days"] * per_day + SEARCH_OVERHEAD_CANDLES)
+    return min(MAX_SEARCH_COMBINATIONS, MAX_SEARCH_CANDLE_STEPS // cost)
 
 
 def walk_forward_rounds(
@@ -574,12 +576,14 @@ def result_json(result: SearchResult) -> dict[str, Any]:
 def walk_forward_json(result: WalkForwardResult) -> dict[str, Any]:
     """A walk-forward result as JSON: every round and the joined test parts.
 
-    ``equity`` is [candle open time in Unix seconds, equity] for every close of the tests.
+    ``equity`` is {"time": candle open time in Unix seconds, "value": equity} for every
+    close of the tests, as in a run result.
     """
     equity = None
     if result.equity is not None:
-        seconds = result.equity.index.as_unit("s").asi8
-        equity = [[int(t), float(v)] for t, v in zip(seconds, result.equity, strict=True)]
+        seconds = result.equity.index.as_unit("s").asi8.tolist()
+        values = result.equity.tolist()
+        equity = [{"time": t, "value": v} for t, v in zip(seconds, values, strict=True)]
     return {
         "parameters": _parameters_json(result.parameters),
         "varied": list(result.varied),

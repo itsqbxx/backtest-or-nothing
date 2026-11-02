@@ -66,11 +66,23 @@ Tick each item; anything that does not match is a bug.
 ## Parameter search
 
 - [ ] From the SOL SMA15/SMA30 result: SMA (było 15) 5–30 step 5, SMA (było 30) 20–60 step
-      10 shows "Kombinacji: 30 (limit 50000)"; a step of 0 marks the row red and disables
-      **Start**; 1–300 step 1 on both (90 000) shows the limit in red. On a 15m window the
-      limit is smaller (250 million / the window candles).
-- [ ] With **Podziel okres** checked the date is about 70 % into the window and can be
-      changed; **Start** opens `#/przeszukanie/<id>` with a progress bar, then the result.
+      10 shows "Kombinacji: 30 (limit 100000)"; a step of 0 marks the row red and disables
+      **Start**; 1–400 step 1 on both (160 000) shows the limit in red. On a 15m window the
+      limit is smaller (600 million / (the window candles + 4 000)).
+- [ ] **Trening i test** shows the date about 70 % into the window, editable; **Start**
+      opens `#/przeszukanie/<id>` with a progress bar, then the result.
+- [ ] **Walk-forward** shows 365 / 90 days and "Rund: 9. Pierwszy test: 2024-10-23 –
+      2025-01-20, ostatni: 2026-10-13 – 2026-10-23"; the counter reads "Kombinacji: 30 w
+      każdej z 9 rund = 270 backtestów (limit 15273 na rundę)". Training 2000 days shows
+      "trening 2000 dni nie zostawia miejsca na test w okresie 1096 dni" and disables
+      **Start**.
+- [ ] The walk-forward result (same ranges): joined tests +122,83 %, buy & hold −39,80 %,
+      max drawdown −22,13 %, 11 trades, 9 rounds; "Wybory w rundach" lists 15 / 30 in 7 of 9;
+      the equity chart has round numbers 1–9; **Backtest** in round 4 opens a run of
+      2025-07-20 – 2025-10-17 with +21,22 %. The history row shows "walk-forward" and
+      +122,83 % in the Test column.
+- [ ] A search with more than 10 000 heatmap cells shows the note instead of the map, and
+      **Pokaż …** in the table stops at 2000 rows.
 - [ ] The result shows the best combination with Trening and Test rows, a heatmap (best cell
       framed) and the table of every combination; clicking a column header sorts it.
 - [ ] **Backtest** on the 15 / 30 row opens a normal result with +364,17 % (the reference)

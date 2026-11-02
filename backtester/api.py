@@ -89,6 +89,12 @@ class SearchRequest(_Body):
     ranges: dict[str, Any]
     metric: str
     train_end: str | None = None
+    walk_forward: dict[str, Any] | None = None
+
+
+class SearchParametersRequest(_Body):
+    strategy: dict[str, Any]
+    walk_forward: dict[str, Any] | None = None
 
 
 class ApiError(Exception):
@@ -213,9 +219,18 @@ def create_app(
                     cache_dir=cache_dir,
                     allow_gaps=True,
                 )
-            result = searching.run_search(
-                spec, candles, load_minutes=load_minute_candles, progress=progress
-            )
+            if spec.get("walk_forward") is not None:
+                result = searching.run_walk_forward(
+                    spec, candles, load_minutes=load_minute_candles, progress=progress
+                )
+                summary = searching.walk_forward_summary_json(result)
+                full = searching.walk_forward_json(result)
+            else:
+                result = searching.run_search(
+                    spec, candles, load_minutes=load_minute_candles, progress=progress
+                )
+                summary = searching.summary_json(result)
+                full = searching.result_json(result)
         except (data.BinanceError, httpx.HTTPError) as exc:
             store.fail_search(search_id, f"Binance is unavailable: {exc}")
             return
@@ -226,12 +241,7 @@ def create_app(
             _log.exception("search %s failed", search_id)
             store.fail_search(search_id, f"unexpected error: {exc}")
             return
-        store.finish_search(
-            search_id,
-            searching.summary_json(result),
-            searching.result_json(result),
-            result.data_sha256,
-        )
+        store.finish_search(search_id, summary, full, result.data_sha256)
 
     runner = _SearchRunner(run_search_job) if background_searches else None
     app.state.search_runner = runner
@@ -331,10 +341,30 @@ def create_app(
         return {"run_id": run_id, "approved": True}
 
     @app.post("/api/searches/parameters")
-    def search_parameters(request: DescribeRequest) -> dict[str, Any]:
-        """The parameters a search of this strategy can vary, and the search limits."""
+    def search_parameters(request: SearchParametersRequest) -> dict[str, Any]:
+        """The parameters a search of this strategy can vary, and the search limits.
+
+        With ``walk_forward`` the limit is the one of that walk-forward, and ``rounds`` lists
+        its windows.
+        """
         strategy = _validate(request.strategy)
         parameters = searching.find_parameters(request.strategy)
+        rounds = None
+        if request.walk_forward is not None:
+            spec = {"strategy": request.strategy, "ranges": {}, "metric": searching.METRICS[0],
+                    "walk_forward": request.walk_forward}
+            try:
+                searching.validate_spec(spec)
+            except searching.SearchSpecError as exc:
+                raise ApiError(422, exc.errors) from None
+            windows = searching.walk_forward_rounds(
+                strategy.start, strategy.end,
+                request.walk_forward["train_days"], request.walk_forward["test_days"],
+            )
+            rounds = [
+                {"train": [str(d) for d in train], "test": [str(d) for d in test]}
+                for train, test in windows
+            ]
         return {
             "parameters": [
                 {
@@ -347,7 +377,8 @@ def create_app(
                 for p in parameters
             ],
             "metrics": list(searching.METRICS),
-            "max_combinations": searching.max_combinations(strategy),
+            "max_combinations": searching.max_combinations(strategy, request.walk_forward),
+            "rounds": rounds,
         }
 
     @app.post("/api/searches", status_code=202)
@@ -362,6 +393,13 @@ def create_app(
         total = 1
         for options in values.values():
             total *= len(options)
+        if request.walk_forward is not None:  # the whole grid in every round
+            total *= len(
+                searching.walk_forward_rounds(
+                    strategy.start, strategy.end,
+                    request.walk_forward["train_days"], request.walk_forward["test_days"],
+                )
+            )
         search_id = store.add_search(spec=spec, total=total, engine_version=ENGINE_VERSION)
         if runner is None:
             run_search_job(search_id)

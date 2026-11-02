@@ -86,9 +86,10 @@ the best combination (`total_return_pct` or `return_over_drawdown`) and optional
 `train_end`: the grid then runs only up to that day, and the best combination is run once on
 the rest of the window. Parameters are named after the base strategy: `sma(15)` (a period,
 changed everywhere it is used), `value 30 vs rsi(14)` (a constant in the conditions),
-`stop_loss_pct`, `take_profit_pct`. A search may do at most about 5 minutes of work:
-combinations x window candles up to 250 million (e.g. about 5 200 combinations on 500 days
-of 15m), and never more than 50 000 combinations. It prints the ten best
+`stop_loss_pct`, `take_profit_pct`. A search may do at most about 4-5 minutes of work:
+combinations x (window candles + 4 000 for the fixed cost of a backtest) up to 600 million
+(e.g. about 11 500 combinations on 500 days of 15m), and never more than 100 000
+combinations. It prints the ten best
 combinations and the test result.
 
 With `"walk_forward": {"train_days": 365, "test_days": 90}` instead of `train_end`
@@ -138,8 +139,8 @@ a text leaves out from `examples/settings/base.json` and lists every field it fi
 | `GET /api/runs?limit=&offset=` | | past runs, newest first |
 | `GET /api/runs/{id}` | | one run with its full result |
 | `POST /api/runs/{id}/approve` | | marks the run approved (no new computation) |
-| `POST /api/searches/parameters` | `{"strategy": {...}}` | the parameters a search can vary, the metrics, the combination limit |
-| `POST /api/searches` | `{"strategy", "ranges", "metric", "train_end"}` | 202: search id and number of combinations; the search runs in the background |
+| `POST /api/searches/parameters` | `{"strategy": {...}, "walk_forward": null or {...}}` | the parameters a search can vary, the metrics, the combination limit; with `walk_forward` its limit per round and its `rounds` |
+| `POST /api/searches` | `{"strategy", "ranges", "metric", "train_end", "walk_forward"}` | 202: search id and number of backtests (combinations x rounds); the search runs in the background |
 | `GET /api/searches?limit=&offset=` | | past searches, newest first |
 | `GET /api/searches/{id}` | | status, progress, and when done every combination, the best one and the test result |
 

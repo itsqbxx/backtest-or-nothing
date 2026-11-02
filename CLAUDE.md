@@ -207,7 +207,6 @@ Stored in [tests/golden_results.json](tests/golden_results.json), checked by
 - 4 stops / take profit / risk sizing / 15m-1d intervals (done); 5 robustness (below);
   6 optional market scanner, alerts.
 - Stage 5 order (2026-10-29): 1m resolution of rule 19 (done), parameter search with a
-  train/test split (done; background job in the server process), walk-forward (core and
-  CLI done), multiple
-  assets.
+  train/test split (done; background job in the server process), walk-forward (done),
+  short positions, multiple assets.
   Warnings were dropped.

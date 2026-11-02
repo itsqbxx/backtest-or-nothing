@@ -11,8 +11,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backtester import api
+from backtester import search as searching
 from backtester.data import BinanceError, DataError
 from backtester.engine import ENGINE_VERSION
+from backtester.schema import parse_strategy
 from backtester.storage import RunStore
 from backtester.translate import Translation, TranslationError, missing_fields
 
@@ -462,7 +464,46 @@ def test_search_parameters_of_a_strategy(store):
         ("value 90 vs close", "value", 90),
     ]
     assert body["metrics"] == ["total_return_pct", "return_over_drawdown"]
-    assert body["max_combinations"] == 50_000  # 5 daily candles: the fixed cap
+    assert body["max_combinations"] == 100_000  # 5 daily candles: the fixed cap
+    assert body["rounds"] is None
+
+
+def test_search_parameters_of_a_walk_forward(store):
+    http = client(store)
+    walk_forward = {"train_days": 2, "test_days": 2}
+    body = http.post(
+        "/api/searches/parameters", json={"strategy": STRATEGY, "walk_forward": walk_forward}
+    ).json()
+    # 5 days: train 1-2 January, test 3-4 January and the day left over.
+    assert body["rounds"] == [
+        {"train": ["2024-01-01", "2024-01-02"], "test": ["2024-01-03", "2024-01-05"]}
+    ]
+    assert body["max_combinations"] == searching.max_combinations(
+        parse_strategy(STRATEGY), walk_forward
+    )
+    bad = http.post(
+        "/api/searches/parameters",
+        json={"strategy": STRATEGY, "walk_forward": {"train_days": 5, "test_days": 2}},
+    )
+    assert bad.status_code == 422
+    assert "leaves no test part" in bad.json()["errors"][0]
+
+
+def test_walk_forward_search_runs_and_stores_its_rounds(store):
+    http = client(store, background_searches=False)
+    spec = {**SEARCH, "walk_forward": {"train_days": 2, "test_days": 2}}
+    response = http.post("/api/searches", json=spec)
+    assert response.status_code == 202
+    assert response.json()["total"] == 2  # 2 combinations x 1 round
+
+    search = http.get(f"/api/searches/{response.json()['search_id']}").json()
+    assert search["status"] == "done"
+    result = search["result"]
+    assert [r["test"] for r in result["rounds"]] == [["2024-01-03", "2024-01-05"]]
+    assert result["walk_forward"] == {"train_days": 2, "test_days": 2}
+    assert result["equity"][0]["time"] == 1704240000  # 2024-01-03
+    assert search["summary"]["rounds"] == 1
+    assert search["summary"]["metrics"] == result["metrics"]
 
 
 def test_search_runs_and_stores_every_combination(store):

@@ -112,6 +112,15 @@ const POLISH = [
   [/train_end ([\d-]+) must fall after the start ([\d-]+) and before the end ([\d-]+)/g,
     "koniec treningu $1 musi wypaść po początku $2 i przed końcem $3"],
   [/step must be greater than 0/g, "krok musi być większy od 0"],
+  [/use either train_end or walk_forward, not both/g, "wybierz koniec treningu albo walk-forward, nie oba"],
+  [/needs exactly 'train_days' and 'test_days'/g, "potrzebne są dokładnie dni treningu i dni testu"],
+  [/train_days must be a whole number of days, at least 2/g,
+    "długość treningu musi być całkowitą liczbą dni, co najmniej 2"],
+  [/test_days must be a whole number of days, at least 2/g,
+    "długość testu musi być całkowitą liczbą dni, co najmniej 2"],
+  [/train_days (\d+) leaves no test part in the (\d+)-day window/g,
+    "trening $1 dni nie zostawia miejsca na test w okresie $2 dni"],
+  [/walk_forward: /g, "walk-forward: "],
   [/'to' must not be below 'from'/g, "„do” nie może być mniejsze niż „od”"],
   [/a period range needs whole numbers/g, "zakres okresu wymaga liczb całkowitych"],
   [/the server stopped before the search finished/g, "serwer zatrzymał się przed końcem przeszukania"],
@@ -902,6 +911,11 @@ const SEARCH_STATUS = {
   queued: "w kolejce", running: "liczy się", done: "gotowe", error: "błąd", interrupted: "przerwane",
 };
 const SEARCH_POLL_MS = 1000;
+// Walk-forward lengths the form suggests (decided with the user on 2026-11-02); editable.
+const WALK_FORWARD_TRAIN_DAYS = 365;
+const WALK_FORWARD_TEST_DAYS = 90;
+// The form asks the server for the rounds of a walk-forward this long after the last keystroke.
+const ROUNDS_DELAY_MS = 300;
 
 // "rsi(14)" -> "RSI 14", "close" -> "cena zamknięcia".
 function operandName(label) {
@@ -979,7 +993,11 @@ async function renderSearchForm(runId) {
     return;
   }
   const strategy = runAnswer.data.strategy;
-  const { parameters, metrics, max_combinations: limit } = paramsAnswer.data;
+  const { parameters, metrics, max_combinations: plainLimit } = paramsAnswer.data;
+  let limit = plainLimit;
+  let mode = "none";  // "none", "split" or "walk_forward"
+  let rounds = null;  // the walk-forward windows from the server; null while unknown
+  let roundsFailed = false;  // the server refused the walk-forward lengths
   app.append(el("p", { class: "muted" },
     `Strategia z wyniku #${runId}: ${strategy.asset} · ${strategy.timeframe} · ${strategy.start} – ${strategy.end}. `,
     "Każdy parametr ma zakres od–do z krokiem; parametr z „od” równym „do” zostaje stały. ",
@@ -998,11 +1016,20 @@ async function renderSearchForm(runId) {
       r.input.forEach((input) => input.classList.toggle("invalid", count === null));
       total = count === null || total === null ? null : total * count;
     }
-    const tooMany = total !== null && total > limit;
-    counter.textContent = total === null ? "Popraw zakresy zaznaczone na czerwono."
-      : `Kombinacji: ${total}${tooMany ? ` — więcej niż limit ${limit}` : ` (limit ${limit})`}`;
-    counter.className = total === null || tooMany ? "down" : "muted";
-    startButton.disabled = total === null || tooMany;
+    const waiting = mode === "walk_forward" && rounds === null;
+    const tooMany = total !== null && !waiting && total > limit;
+    if (total === null) counter.textContent = "Popraw zakresy zaznaczone na czerwono.";
+    else if (waiting) {
+      counter.textContent = `Kombinacji: ${total}; ${roundsFailed ? "popraw długości walk-forward." : "sprawdzam rundy…"}`;
+    }
+    else if (mode === "walk_forward") {
+      counter.textContent = `Kombinacji: ${total} w każdej z ${rounds.length} rund = `
+        + `${total * rounds.length} backtestów${tooMany ? ` — więcej niż limit ${limit} na rundę` : ` (limit ${limit} na rundę)`}`;
+    } else {
+      counter.textContent = `Kombinacji: ${total}${tooMany ? ` — więcej niż limit ${limit}` : ` (limit ${limit})`}`;
+    }
+    counter.className = total === null || tooMany || waiting ? "down" : "muted";
+    startButton.disabled = total === null || tooMany || waiting;
   }
 
   const rows = parameters.map((p) => {
@@ -1024,12 +1051,73 @@ async function renderSearchForm(runId) {
 
   const metricSelect = el("select", {},
     metrics.map((m) => el("option", { value: m }, METRIC_NAMES[m] || m)));
-  const splitBox = el("input", { type: "checkbox", id: "split" });
   const trainEnd = el("input", {
     type: "date", value: suggestedTrainEnd(strategy.start, strategy.end),
-    min: strategy.start, max: strategy.end, disabled: true,
+    min: strategy.start, max: strategy.end,
   });
-  splitBox.addEventListener("change", () => { trainEnd.disabled = !splitBox.checked; });
+  const dayInput = (value) => el("input", {
+    type: "number", value: String(value), min: "2", step: "1", oninput: () => askRounds(),
+  });
+  const trainDays = dayInput(WALK_FORWARD_TRAIN_DAYS);
+  const testDays = dayInput(WALK_FORWARD_TEST_DAYS);
+  const roundsInfo = el("div");
+  const splitFields = el("div", { class: "field" },
+    el("label", {}, "Ostatni dzień treningu (test zaczyna się dzień później)"), trainEnd);
+  const walkFields = el("div", {},
+    el("div", { class: "form-grid" },
+      el("div", { class: "field" }, el("label", {}, "Trening (dni)"), trainDays),
+      el("div", { class: "field" }, el("label", {}, "Test (dni)"), testDays)),
+    roundsInfo);
+  const modeChoices = [
+    ["none", "Bez podziału: wybieram na całym okresie"],
+    ["split", "Trening i test: wybieram na treningu, sprawdzam raz na teście"],
+    ["walk_forward", "Walk-forward: trening i test powtarzane w oknie przesuwanym do końca okresu"],
+  ].map(([value, label]) => el("label", { class: "check" },
+    el("input", {
+      type: "radio", name: "split-mode", value, checked: value === mode,
+      onchange: () => { mode = value; showMode(); },
+    }), ` ${label}`));
+
+  function showMode() {
+    splitFields.hidden = mode !== "split";
+    walkFields.hidden = mode !== "walk_forward";
+    if (mode === "walk_forward") askRounds();
+    else limit = plainLimit;
+    update();
+  }
+
+  // The rounds and the per-round limit of the walk-forward lengths in the form, from the server
+  // (search.walk_forward_rounds), so the page never computes them differently.
+  let roundsTimer = null;
+  let roundsAsked = 0;
+  function askRounds() {
+    rounds = null;
+    roundsFailed = false;
+    update();
+    clearTimeout(roundsTimer);
+    roundsTimer = setTimeout(async () => {
+      const asked = ++roundsAsked;
+      const walkForward = { train_days: Number(trainDays.value), test_days: Number(testDays.value) };
+      const { ok, data } = await api("POST", "/api/searches/parameters", { strategy, walk_forward: walkForward });
+      if (asked !== roundsAsked || mode !== "walk_forward") return;
+      trainDays.classList.toggle("invalid", !ok);
+      testDays.classList.toggle("invalid", !ok);
+      if (!ok) {
+        roundsFailed = true;
+        roundsInfo.replaceChildren(notice("error", "Te długości nie pasują:", data.errors));
+        update();
+        return;
+      }
+      rounds = data.rounds;
+      limit = data.max_combinations;
+      const last = rounds[rounds.length - 1];
+      roundsInfo.replaceChildren(el("p", { class: "muted small" },
+        `Rund: ${rounds.length}. Pierwszy test: ${rounds[0].test[0]} – ${rounds[0].test[1]}, `
+        + `ostatni: ${last.test[0]} – ${last.test[1]}. Testy idą jeden po drugim do końca okresu; `
+        + "w każdej rundzie liczę wszystkie kombinacje, więc limit na rundę jest mniejszy."));
+      update();
+    }, ROUNDS_DELAY_MS);
+  }
 
   async function start() {
     startButton.disabled = true;
@@ -1041,7 +1129,9 @@ async function renderSearchForm(runId) {
         return [p.id, { from, to, step }];
       })),
       metric: metricSelect.value,
-      train_end: splitBox.checked ? trainEnd.value : null,
+      train_end: mode === "split" ? trainEnd.value : null,
+      walk_forward: mode === "walk_forward"
+        ? { train_days: Number(trainDays.value), test_days: Number(testDays.value) } : null,
     };
     const { ok, data } = await api("POST", "/api/searches", body);
     if (ok) {
@@ -1065,13 +1155,22 @@ async function renderSearchForm(runId) {
       el("p", { class: "muted small" },
         "Zwrot / |maks. obsunięcie| nagradza zysk osiągnięty przy małych spadkach kapitału."),
       el("h2", {}, "Trening i test"),
-      el("label", { class: "check" }, splitBox, " Podziel okres: wybieram na treningu, sprawdzam raz na teście"),
-      el("div", { class: "field" }, el("label", {}, "Ostatni dzień treningu (test zaczyna się dzień później)"), trainEnd),
+      modeChoices,
+      splitFields,
+      walkFields,
       el("p", { class: "muted small" },
-        "Najlepsza kombinacja z treningu zwykle wypada gorzej na teście: różnica pokazuje, ile wyniku to dopasowanie do historii.")),
+        "Najlepsza kombinacja z treningu zwykle wypada gorzej na teście: różnica pokazuje, ile wyniku to dopasowanie do historii. ",
+        "Walk-forward robi to wiele razy: w każdej rundzie wybiera najlepszą kombinację na treningu i gra nią przez okres testu, ",
+        "potem oba okna przesuwają się o długość testu. Sklejone testy to wynik tylko z danych, których wybór nie widział.")),
     errorBox,
     el("div", { class: "actions" }, startButton, counter));
-  update();
+  showMode();
+}
+
+// Combinations per round of a walk-forward spec: the grid the server runs in every round.
+function gridSize(spec) {
+  return Object.values(spec.ranges).reduce(
+    (total, r) => total * (rangeCount(r.from, r.to, r.step) || 1), 1);
 }
 
 async function renderSearch(searchId) {
@@ -1091,7 +1190,7 @@ async function renderSearch(searchId) {
     app.replaceChildren(el("h1", {}, `Przeszukanie #${searchId}`), searchHeader(search),
       el("section", { class: "card" },
         el("p", {}, search.status === "queued" ? "Czeka w kolejce na poprzednie przeszukanie…"
-          : `Liczę: ${search.done} z ${search.total} kombinacji.`),
+          : progressText(search)),
         el("progress", { max: String(search.total), value: String(search.done) }),
         el("p", { class: "muted small" }, "Możesz zamknąć tę stronę; wynik zostanie w zakładce Przeszukania.")));
     await new Promise((resolve) => setTimeout(resolve, SEARCH_POLL_MS));
@@ -1104,17 +1203,31 @@ async function renderSearch(searchId) {
   }
   const result = search.result;
   const errorBox = el("div");
+  if (result.rounds) {
+    app.append(...walkForwardView(search, errorBox));
+    return;
+  }
   const open = (combination, button) => openCombination(search, combination, button, errorBox);
   app.append(searchBest(search, open), errorBox);
   if (result.varied.length === 2) app.append(heatmap(result, open));
   app.append(combinationsTable(result, open));
 }
 
+function progressText(search) {
+  if (!search.spec.walk_forward) return `Liczę: ${search.done} z ${search.total} kombinacji.`;
+  const perRound = gridSize(search.spec);
+  const rounds = Math.round(search.total / perRound);
+  const round = Math.min(Math.floor(search.done / perRound) + 1, rounds);
+  return `Liczę: ${search.done} z ${search.total} backtestów (runda ${round} z ${rounds}).`;
+}
+
 function searchHeader(search) {
   const s = search.spec.strategy;
+  const wf = search.spec.walk_forward;
   return el("p", { class: "muted" },
     `${s.asset} · ${s.timeframe} · ${s.start} – ${s.end} · metryka: ${METRIC_NAMES[search.spec.metric]}`,
     search.spec.train_end ? ` · trening do ${search.spec.train_end}` : "",
+    wf ? ` · walk-forward: trening ${wf.train_days} dni, test ${wf.test_days} dni` : "",
     ` · uruchomiono ${new Date(search.created_at).toLocaleString("pl-PL")}`);
 }
 
@@ -1160,12 +1273,20 @@ function searchBest(search, open) {
     el("div", { class: "actions" }, button));
 }
 
+// A larger map would take the browser seconds to draw and be unreadable anyway.
+const HEATMAP_MAX_CELLS = 10000;
+
 // Two varied parameters: a grid colored by the search metric.
 function heatmap(result, open) {
   const [xId, yId] = result.varied;
   const byId = Object.fromEntries(result.parameters.map((p) => [p.id, p]));
   const xs = [...new Set(result.combinations.map((c) => c.params[xId]))];
   const ys = [...new Set(result.combinations.map((c) => c.params[yId]))];
+  if (xs.length * ys.length > HEATMAP_MAX_CELLS) {
+    return el("section", { class: "card" }, el("h2", {}, `Mapa: ${METRIC_NAMES[result.metric]}`),
+      el("p", { class: "muted small" },
+        `Mapa ma ${xs.length} × ${ys.length} pól, więcej niż ${HEATMAP_MAX_CELLS}; użyj tabeli poniżej albo większych kroków.`));
+  }
   const cell = new Map(result.combinations.map((c) => [`${c.params[xId]}|${c.params[yId]}`, c]));
   const value = (c) => c.metrics ? c.metrics[result.metric] : null;
   const scale = Math.max(...result.combinations.map((c) => Math.abs(value(c) ?? 0)), 1e-9);
@@ -1196,6 +1317,8 @@ function heatmap(result, open) {
 }
 
 const TABLE_ROWS = 100;
+// "Show all" stops here: a table of 100 000 rows would freeze the page.
+const MAX_TABLE_ROWS = 2000;
 
 function combinationsTable(result, open) {
   const ids = result.varied.length ? result.varied : result.parameters.map((p) => p.id);
@@ -1225,7 +1348,7 @@ function combinationsTable(result, open) {
       class: "num clickable", title: "Sortuj",
       onclick: () => { descending = sortBy === i ? !descending : true; sortBy = i; draw(); },
     }, column.title, sortBy === i ? (descending ? " ▼" : " ▲") : "")), el("th"));
-    const shown = showAll ? sorted : sorted.slice(0, TABLE_ROWS);
+    const shown = sorted.slice(0, showAll ? MAX_TABLE_ROWS : TABLE_ROWS);
     body.replaceChildren(...shown.map((c) => {
       const button = el("button", { class: "secondary small", onclick: () => open(c, button) }, "Backtest");
       return el("tr", {},
@@ -1240,7 +1363,8 @@ function combinationsTable(result, open) {
     }));
     more.replaceChildren(sorted.length > TABLE_ROWS && !showAll
       ? el("button", { class: "secondary", onclick: () => { showAll = true; draw(); } },
-        `Pokaż wszystkie (${sorted.length})`)
+        sorted.length > MAX_TABLE_ROWS ? `Pokaż ${MAX_TABLE_ROWS} pierwszych z ${sorted.length}`
+          : `Pokaż wszystkie (${sorted.length})`)
       : null);
   }
 
@@ -1253,23 +1377,147 @@ function combinationsTable(result, open) {
     more);
 }
 
-// A combination as a normal run over the whole window of the search.
-async function openCombination(search, combination, button, errorBox) {
+// A combination as a normal run over the whole window of the search, or over ``period``
+// ([start, end], a walk-forward test part) with ``label`` naming it in the run's text.
+async function openCombination(search, combination, button, errorBox, period = null, label = "") {
   const strategy = strategyWith(search.spec.strategy, search.result.parameters, combination.params);
-  const label = button.textContent;
+  if (period) [strategy.start, strategy.end] = period;
+  const buttonText = button.textContent;
   button.disabled = true;
   button.textContent = "Liczę…";
   const { ok, data } = await api("POST", "/api/backtest", {
     strategy,
-    input_text: `Przeszukanie #${search.id}: ${paramsText(search.result, combination.params)}`,
+    input_text: `Przeszukanie #${search.id}${label}: ${paramsText(search.result, combination.params)}`,
   });
   if (ok) {
     window.location.hash = `#/wynik/${data.run_id}`;
     return;
   }
   button.disabled = false;
-  button.textContent = label;
+  button.textContent = buttonText;
   errorBox.replaceChildren(notice("error", "Nie udało się policzyć backtestu:", data.errors));
+}
+
+// ---------------------------------------------------------------- walk-forward result
+
+function walkForwardView(search, errorBox) {
+  const result = search.result;
+  const m = result.metrics;
+  const card = (label, value, className = "") =>
+    el("div", { class: "metric" }, el("div", { class: "muted small" }, label),
+      el("div", { class: `metric-value ${className}` }, value));
+  const nodes = [];
+  if (m) {
+    nodes.push(el("section", { class: "metrics" },
+      card("Zwrot sklejonych testów", pct(m.total_return_pct), signClass(m.total_return_pct)),
+      card("Kup i trzymaj (ten sam czas)", pct(m.buy_and_hold_pct), signClass(m.buy_and_hold_pct)),
+      card("Maks. obsunięcie", pct(m.max_drawdown_pct), signClass(m.max_drawdown_pct)),
+      card("Transakcje", String(m.num_trades)),
+      card("Rundy", String(result.rounds.length))));
+  } else {
+    nodes.push(notice("error", "Testów nie da się skleić:",
+      ["w części rund nie dało się policzyć żadnej kombinacji albo testu (szczegóły w tabeli)."]));
+  }
+  nodes.push(el("p", { class: "muted small" },
+    `W każdej rundzie ${result.combinations} kombinacji na ${result.walk_forward.train_days} dniach treningu; `
+    + `najlepsza (${METRIC_NAMES[result.metric]}) gra przez następne ${result.walk_forward.test_days} dni. `
+    + "Każdy test to osobny backtest: pozycja otwarta na końcu testu jest zamykana."));
+  nodes.push(choicesSummary(result));
+  if (result.equity) {
+    const chartBox = el("div", { class: "chart short" });
+    nodes.push(el("section", { class: "card" },
+      el("h2", {}, "Kapitał na sklejonych testach"),
+      el("p", { class: "muted small" }, "Numery na wykresie to początki testów kolejnych rund."),
+      chartBox));
+    // Drawn once the box is in the page, so the chart knows its size.
+    requestAnimationFrame(() => {
+      currentChart = drawEquityChart(chartBox, result, search.spec.strategy.timeframe);
+    });
+  }
+  nodes.push(roundsTable(search, errorBox), errorBox);
+  return nodes;
+}
+
+// How often each combination was chosen: the same one in most rounds means stable parameters.
+function choicesSummary(result) {
+  const counts = new Map();
+  for (const r of result.rounds) {
+    if (!r.best) continue;
+    const text = paramsText(result, r.best.params);
+    counts.set(text, (counts.get(text) || 0) + 1);
+  }
+  if (counts.size === 0) return null;
+  const sorted = [...counts].sort((a, b) => b[1] - a[1]);
+  return el("section", { class: "card" },
+    el("h2", {}, "Wybory w rundach"),
+    el("ul", {}, sorted.map(([text, n]) => el("li", {}, `${text}: ${n} z ${result.rounds.length}`))),
+    el("p", { class: "muted small" },
+      "Ta sama kombinacja w większości rund to dobry znak; parametry skaczące z rundy na rundę to raczej dopasowanie do szumu."));
+}
+
+function drawEquityChart(container, result, timeframe) {
+  const css = getComputedStyle(document.documentElement);
+  const color = (name) => css.getPropertyValue(name).trim();
+  const LC = window.LightweightCharts;
+  const chart = LC.createChart(container, {
+    autoSize: true,
+    layout: { background: { type: "solid", color: color("--surface") }, textColor: color("--muted") },
+    grid: { vertLines: { color: color("--border") }, horzLines: { color: color("--border") } },
+    rightPriceScale: { borderColor: color("--border") },
+    timeScale: { borderColor: color("--border"), timeVisible: timeframe !== "1d", minBarSpacing: 0.001 },
+    localization: { locale: "pl-PL", priceFormatter: (value) => price.format(value) },
+  });
+  const equity = chart.addSeries(LC.AreaSeries, {
+    lineColor: color("--accent"), topColor: `${color("--accent")}55`,
+    bottomColor: `${color("--accent")}05`, lineWidth: 2, priceLineVisible: false,
+  });
+  equity.setData(result.equity);
+  // A marker on the first point of every test part (a gap in the data may move it later).
+  const markers = [];
+  result.rounds.forEach((r, i) => {
+    const start = Date.parse(`${r.test[0]}T00:00:00Z`) / 1000;
+    const point = result.equity.find((p) => p.time >= start);
+    if (point) markers.push({ time: point.time, position: "aboveBar", color: color("--muted"), shape: "circle", text: String(i + 1) });
+  });
+  LC.createSeriesMarkers(equity, markers);
+  chart.timeScale().fitContent();
+  return chart;
+}
+
+function roundsTable(search, errorBox) {
+  const result = search.result;
+  const ids = result.varied.length ? result.varied : result.parameters.map((p) => p.id);
+  const byId = Object.fromEntries(result.parameters.map((p) => [p.id, p]));
+  const rows = result.rounds.map((r, i) => {
+    const cells = [el("td", {}, String(i + 1)),
+      el("td", { class: "when small" }, `${r.train[0]} – ${r.train[1]}`),
+      el("td", { class: "when small" }, `${r.test[0]} – ${r.test[1]}`)];
+    if (!r.best) {
+      return el("tr", {}, cells, el("td", { colspan: String(ids.length + 4), class: "down small" },
+        "żadna kombinacja nie dała się policzyć na treningu"), el("td"));
+    }
+    const t = r.test_metrics;
+    const button = el("button", {
+      class: "secondary small", title: "Policz zwykły backtest tej kombinacji na okresie testu",
+      onclick: () => openCombination(search, r.best, button, errorBox, r.test, `, runda ${i + 1} (test)`),
+    }, "Backtest");
+    return el("tr", {}, cells,
+      ids.map((id) => el("td", { class: "num" }, number(r.best.params[id]))),
+      el("td", { class: `num ${signClass(r.best.metrics.total_return_pct)}` }, pct(r.best.metrics.total_return_pct)),
+      t.error ? el("td", { colspan: "3", class: "down small" }, toPolish(t.error)) : [
+        el("td", { class: `num ${signClass(t.total_return_pct)}` }, pct(t.total_return_pct)),
+        el("td", { class: `num ${signClass(t.max_drawdown_pct)}` }, pct(t.max_drawdown_pct)),
+        el("td", { class: "num" }, String(t.num_trades))],
+      el("td", {}, t.error ? null : button));
+  });
+  return el("section", { class: "card" },
+    el("h2", {}, `Rundy (${result.rounds.length})`),
+    el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        [["#"], ["Trening"], ["Test"], ...ids.map((id) => [paramName(byId[id]), "num"]),
+          ["Zwrot trening", "num"], ["Zwrot test", "num"], ["Obsunięcie test", "num"],
+          ["Transakcje test", "num"], [""]].map(([h, c]) => el("th", { class: c }, h)))),
+      el("tbody", {}, rows))));
 }
 
 async function renderSearches(pageParam) {
@@ -1317,8 +1565,10 @@ async function renderSearches(pageParam) {
 
 function searchRow(search) {
   const s = search.spec.strategy;
+  const walkForward = Boolean(search.spec.walk_forward);
   const best = search.summary?.best?.metrics;
-  const test = search.summary?.test_metrics;
+  // A walk-forward has no single best combination; its test is the joined test parts.
+  const test = walkForward ? search.summary?.metrics : search.summary?.test_metrics;
   const testReturn = test && !test.error ? test.total_return_pct : null;
   return el("tr", {
     class: "clickable",
@@ -1329,7 +1579,8 @@ function searchRow(search) {
     el("td", { class: "when" }, new Date(search.created_at).toLocaleString("pl-PL")),
     el("td", {}, `${s.asset} ${s.timeframe}`),
     el("td", { class: "num" }, String(search.total)),
-    el("td", { class: `num ${best ? signClass(best.total_return_pct) : ""}` }, best ? pct(best.total_return_pct) : "–"),
+    walkForward ? el("td", { class: "num muted small" }, "walk-forward")
+      : el("td", { class: `num ${best ? signClass(best.total_return_pct) : ""}` }, best ? pct(best.total_return_pct) : "–"),
     el("td", { class: `num ${testReturn !== null ? signClass(testReturn) : ""}` }, testReturn !== null ? pct(testReturn) : "–"),
     el("td", {}, search.status === "done" ? el("span", { class: "muted" }, "gotowe")
       : search.status === "running" ? el("span", { class: "badge check" }, `${search.done}/${search.total}`)

@@ -241,14 +241,19 @@ test split, walk-forward, multiple assets. Warnings (e.g. too few trades) were d
   both levels, and each needs one Binance request (about 0.2-0.3 s); 75 combinations on
   SOLUSDT 4h with 1-5 % stops took 17 s, almost all of it downloading. Options: download a
   few candles at once, or keep the 1m candles on disk.
-- Search limit (decided with the user on 2026-10-29): a work budget of 250 million
-  combinations x window candles, about 4-5 minutes on any interval, and at most 50 000
-  combinations (every one is stored and sent to the browser).
+- Search limit (decided with the user on 2026-10-29, raised on 2026-11-02 after measuring
+  the server): a work budget of 600 million backtests x (window candles + 4 000 for the
+  fixed cost of one backtest), about 4-4.5 minutes on any interval on the server's Intel
+  N150, and at most 100 000 combinations (every one is stored and sent to the browser; the
+  heatmap stops at 10 000 cells and the table at 2 000 rows).
 - Search on several CPU cores (later, asked by the user on 2026-10-29): one search uses one
-  core today. Run the combinations in N-1 worker processes at a lower priority (`nice`), so
-  one core stays free and the site and normal backtests stay responsive; about 2.5-3x faster
-  on 4 cores, same results. The worker count is a named setting. Open point: the processes
-  must share the 1m candles of rule 19 instead of downloading them each.
+  core today. Threads do not help: the engine is Python code, and the GIL lets one thread
+  run it at a time. Run the combinations in N-1 worker processes (`ProcessPoolExecutor`,
+  the candles sent once per process) at a lower priority (`nice`), so one core stays free
+  and the site and normal backtests stay responsive; about 2.5-3x faster on the server's 4
+  cores, same results, and the work budget can grow by as much. The worker count is a named
+  setting. Open point: the processes must share the 1m candles of rule 19 instead of
+  downloading them each.
 - Search ranges proposed by the language model (asked by the user on 2026-10-29): a button
   on the search form asks DeepSeek for sensible ranges of the strategy's parameters (e.g.
   SMA 5-50 step 5 for a fast average, RSI thresholds 20-40, stop loss 2-10 %), within the
@@ -267,7 +272,16 @@ test split, walk-forward, multiple assets. Warnings (e.g. too few trades) were d
   the end of a test part is closed there (rule 7); each round runs the whole grid, so the
   work budget counts every training part; only the best combination of each round is kept
   (no heatmap); the joined result chains the test parts' equity. The form suggests 365 / 90
-  days, editable. Core and `search` command done 2026-11-02; API and screens next.
+  days, editable. Done 2026-11-02: core, `search` command, API and screens (rounds table,
+  joined equity chart, how often each combination was chosen).
+- Short positions (asked by the user on 2026-11-02; after walk-forward): today the engine is
+  long only. Binance spot cannot be sold short, so a short is a futures position: the
+  funding paid every 8 hours is either left out as a named, documented assumption (first
+  step) or downloaded. Engine: entry sells and exit buys back, the stop loss above and the
+  take profit below the entry, rule 19 on 1m candles mirrored, a new `ENGINE_VERSION`; long
+  results must not change (the reference tests stay). Schema: `"direction": "short"` first;
+  long and short in one strategy later. Also the read-back, the translator prompt and the
+  chart markers.
 - Multiple assets (moved from Stage 4): open decision, a shared-capital portfolio or the
   same strategy on several assets side by side.
 - Limit and stop entry orders (asked by the user on 2026-10-29, important): today every entry
