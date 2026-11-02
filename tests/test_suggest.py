@@ -98,6 +98,16 @@ def test_request_has_the_strategy_its_parameters_and_limits_but_no_result():
     assert set(sent) == {"strategy", "window", "parameters", "limits"}
 
 
+def test_prompt_says_a_search_cannot_add_a_stop_or_take_profit():
+    # Without this the model proposed varying stop_loss_pct and take_profit_pct for a strategy
+    # that has neither (seen on the server on 2026-11-02).
+    prompt = system_prompt("pl")
+    assert "(only when they are among the parameters)" in prompt
+    assert 'has no "stop_loss_pct" or "take_profit_pct" parameter, and a search cannot add one' in (
+        prompt
+    )
+
+
 def test_proposals_become_search_specs_with_their_reasons():
     first, second = run(FakeDeepSeek(answer(NARROW, WALK)))
 

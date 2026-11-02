@@ -132,8 +132,9 @@ You help a trader plan a parameter search for a backtest. You get a trading stra
 for a deterministic backtesting engine on Binance candles), the parameters a search can vary \
 and the limits. You never see any backtest result. Propose {min} to {max} clearly different \
 ways to search, for example: a narrow search around the current values, a wide exploration, \
-one that varies the stop loss and take profit, one that tests robustness with a train / test \
-split or walk-forward. Answer with one JSON object and nothing else:
+one that varies the stop loss and take profit (only when they are among the parameters), \
+one that tests robustness with a train / test split or walk-forward. Answer with one JSON \
+object and nothing else:
 {{"suggestions": [{{"name": "...", "reason": "...", "metric": "...", \
 "split": {{"mode": "...", "train_end": "YYYY-MM-DD", "train_days": 365, "test_days": 90}}, \
 "ranges": {{"<parameter id>": {{"from": 5, "to": 30, "step": 5, "reason": "..."}}}}}}]}}
@@ -142,8 +143,10 @@ Rules:
 - "name": a short title (at most 6 words); "reason": one or two sentences on what this \
 search can show. Every "name" and "reason" is written in {language}.
 - "ranges": use only parameter ids from the input, exactly as written. A parameter left out \
-keeps its current value. Each range has "from" <= "to" and "step" > 0, includes the current \
-value when sensible, and has a short "reason" in {language}.
+keeps its current value. A strategy without a stop loss or take profit has no \
+"stop_loss_pct" or "take_profit_pct" parameter, and a search cannot add one. Each range \
+has "from" <= "to" and "step" > 0, includes the current value when sensible, and has a \
+short "reason" in {language}.
 - Indicator periods ("kind": "period") are whole numbers from 1 to max_indicator_period; \
 for a moving average pair keep the fast one shorter than the slow one where the strategy \
 compares them. RSI thresholds stay between 0 and 100. "stop_loss_pct" and \
