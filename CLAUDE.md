@@ -37,7 +37,10 @@ interactive chart (Stage 3B, `backtester/web/`, Polish user interface).
   access goes through `data.py`.
 - `backtester/search.py` (Stage 5): the parameter search, no network or file I/O; 1m
   candles come through a loader it is given. The API runs searches on one background
-  thread, one at a time; progress and results live in the `searches` table.
+  thread, one at a time; progress and results live in the `searches` table. A search with
+  more than about 2 s of work runs its combinations in `SEARCH_WORKERS` worker processes
+  (every core but one, at `nice` 10), so the site stays responsive; the results are the same
+  as in one process (`tests/test_search.py` checks it).
 - File I/O lives in `data.py` (Parquet cache), `cli.py` (reading strategy files) and, from
   Stage 3A, `storage.py` (SQLite run and search history) and `api.py` (FastAPI server,
   settings file).

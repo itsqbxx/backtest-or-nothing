@@ -96,7 +96,8 @@ def no_minute_candles(symbol, timeframe, open_times):
 
 def client(store, **overrides) -> TestClient:
     options = dict(store=store, settings_path=SETTINGS, load_candles=fake_candles,
-                   load_minute_candles=no_minute_candles, translate=fake_translate())
+                   load_minute_candles=no_minute_candles, translate=fake_translate(),
+                   search_workers=None)
     options.update(overrides)
     return TestClient(api.create_app(**options))
 

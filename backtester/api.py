@@ -113,10 +113,13 @@ def create_app(
     load_minute_candles: pipeline.MinuteLoader = data.load_minute_candles,
     translate: Translator = translator.translate,
     background_searches: bool = True,
+    search_workers: int | None = searching.SEARCH_WORKERS,
 ) -> FastAPI:
     """Build the app. The keyword arguments exist so tests can run without network or files.
 
     With ``background_searches`` False a search runs inside the request that starts it.
+    ``search_workers`` None runs the combinations of a search in the server process instead
+    of worker processes.
     """
     store = store if store is not None else RunStore(DEFAULT_DB_PATH)
     settings = _load_settings(settings_path)
@@ -221,13 +224,21 @@ def create_app(
                 )
             if spec.get("walk_forward") is not None:
                 result = searching.run_walk_forward(
-                    spec, candles, load_minutes=load_minute_candles, progress=progress
+                    spec,
+                    candles,
+                    load_minutes=load_minute_candles,
+                    progress=progress,
+                    workers=search_workers,
                 )
                 summary = searching.walk_forward_summary_json(result)
                 full = searching.walk_forward_json(result)
             else:
                 result = searching.run_search(
-                    spec, candles, load_minutes=load_minute_candles, progress=progress
+                    spec,
+                    candles,
+                    load_minutes=load_minute_candles,
+                    progress=progress,
+                    workers=search_workers,
                 )
                 summary = searching.summary_json(result)
                 full = searching.result_json(result)

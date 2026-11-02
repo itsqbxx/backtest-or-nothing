@@ -8,14 +8,18 @@ on the rest of the window (the test part), which the choice never saw. With
 the test parts are joined into one result.
 
 No network here: the candles come in, and 1m candles (engine rule 19) come through the
-``load_minutes`` callable, shared by every combination so each 1m candle is loaded once.
+``load_minutes`` callable, shared by every combination so each 1m candle is loaded once
+(once per worker process when the search runs in several, see ``SEARCH_WORKERS``).
 """
 
 from __future__ import annotations
 
+import concurrent.futures
 import copy
 import itertools
 import math
+import multiprocessing
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -48,6 +52,28 @@ MAX_SEARCH_COMBINATIONS = 100_000
 METRICS = ("total_return_pct", "return_over_drawdown")
 # Values of a range are rounded to this many decimals, so 0.1 steps give 0.3, not 0.30000004.
 _DECIMALS = 10
+
+
+def _usable_cpus() -> int:
+    if hasattr(os, "process_cpu_count"):  # Python 3.13: the cores this process may use
+        return os.process_cpu_count() or 1
+    return os.cpu_count() or 1
+
+
+# Worker processes that run the combinations of one search (decided with the user on
+# 2026-11-02): every core but one, so the site and normal backtests always keep a core; 3 on
+# the server's 4 cores. Separate processes, not threads: the engine is Python code, and the
+# GIL runs only one thread of a process at a time. The results do not depend on it.
+SEARCH_WORKERS = max(1, _usable_cpus() - 1)
+# The workers run at this lower priority (Unix `nice`; not available on Windows), so the
+# site still comes first when other programs keep the free core busy.
+SEARCH_NICE = 10
+# At most this many combinations per task sent to a worker: small enough for an even load
+# and a smooth progress bar, large enough that sending a task costs little.
+_CHUNK_MAX = 50
+# A smaller search runs in the calling process: starting the worker processes takes about
+# 1-2 s, more than this much work (in the units of MAX_SEARCH_CANDLE_STEPS, about 2 s).
+SEARCH_PARALLEL_MIN_STEPS = 5_000_000
 
 Progress = Callable[[int, int], None]
 
@@ -309,11 +335,14 @@ def run_search(
     *,
     load_minutes: pipeline.MinuteLoader,
     progress: Progress | None = None,
+    workers: int | None = None,
 ) -> SearchResult:
     """Run every combination of the spec on ``candles`` (warmup plus the whole window).
 
-    Raises SearchSpecError for an invalid spec; a combination that fails validation or
-    cannot run is reported in its row instead.
+    ``workers`` None runs the combinations in this process; a number runs them in that many
+    worker processes at a lower priority (``load_minutes`` must then be a module-level
+    function, since it is sent to them). Raises SearchSpecError for an invalid spec; a
+    combination that fails validation or cannot run is reported in its row instead.
     """
     if spec.get("walk_forward") is not None:
         raise ValueError("a walk-forward spec runs with run_walk_forward")
@@ -325,12 +354,10 @@ def run_search(
     ids = list(values)
     grid = list(itertools.product(*(values[id_] for id_ in ids)))
 
-    combinations = []
-    for done, point in enumerate(grid, start=1):
-        params = dict(zip(ids, point, strict=True))
-        combinations.append(_run_one(spec["strategy"], parameters, params, train, candles, loader))
-        if progress is not None:
-            progress(done, len(grid))
+    workers = _workers_for(workers, strategy, [train], len(grid))
+    combinations = _run_grids(
+        spec["strategy"], parameters, ids, grid, [train], candles, loader, workers, progress
+    )[0]
 
     best = _best(combinations, spec["metric"])
     test_metrics = None
@@ -358,9 +385,11 @@ def run_walk_forward(
     *,
     load_minutes: pipeline.MinuteLoader,
     progress: Progress | None = None,
+    workers: int | None = None,
 ) -> WalkForwardResult:
     """Run the grid on the training part of every round and the best combination of each
-    round on its test part; join the test parts. Raises SearchSpecError for an invalid spec.
+    round on its test part; join the test parts. ``workers`` as in run_search. Raises
+    SearchSpecError for an invalid spec.
     """
     strategy, parameters, values = validate_spec(spec)
     walk_forward = spec.get("walk_forward")
@@ -372,18 +401,22 @@ def run_walk_forward(
     loader = _MinuteCache(load_minutes)
     ids = list(values)
     grid = list(itertools.product(*(values[id_] for id_ in ids)))
-    total = len(windows) * len(grid)
+    trains = [train for train, _ in windows]
+    workers = _workers_for(workers, strategy, trains, len(grid))
+    grids = _run_grids(
+        spec["strategy"],
+        parameters,
+        ids,
+        grid,
+        trains,
+        candles,
+        loader,
+        workers,
+        progress,
+    )
 
     rounds, tested = [], []
-    for r, (train, test) in enumerate(windows):
-        combinations = []
-        for i, point in enumerate(grid, start=1):
-            params = dict(zip(ids, point, strict=True))
-            combinations.append(
-                _run_one(spec["strategy"], parameters, params, train, candles, loader)
-            )
-            if progress is not None:
-                progress(r * len(grid) + i, total)
+    for (train, test), combinations in zip(windows, grids, strict=True):
         best = _best(combinations, spec["metric"])
         if best is None:
             rounds.append(Round(train, test, None, None))
@@ -463,6 +496,93 @@ def metric_value(metrics: dict[str, Any], metric: str) -> float | None:
         drawdown = metrics["max_drawdown_pct"]
         return None if drawdown == 0 else metrics["total_return_pct"] / abs(drawdown)
     return metrics[metric]
+
+
+def _workers_for(workers, strategy, windows, combinations) -> int | None:
+    """``workers``, or None when the search is too small to repay starting them."""
+    if workers is None:
+        return None
+    per_day = CANDLES_PER_DAY[strategy.timeframe]
+    work = combinations * sum(
+        ((end - start).days + 1) * per_day + SEARCH_OVERHEAD_CANDLES for start, end in windows
+    )
+    return workers if work >= SEARCH_PARALLEL_MIN_STEPS else None
+
+
+def _run_grids(
+    base, parameters, ids, grid, windows, candles, loader, workers, progress
+) -> list[list[Combination]]:
+    """Every combination of ``grid`` on every window, in grid order for each window."""
+    total = len(windows) * len(grid)
+    done = 0
+    if workers is None:
+        results = []
+        for window in windows:
+            combinations = []
+            for point in grid:
+                params = dict(zip(ids, point, strict=True))
+                combinations.append(_run_one(base, parameters, params, window, candles, loader))
+                done += 1
+                if progress is not None:
+                    progress(done, total)
+            results.append(combinations)
+        return results
+
+    size = max(1, min(_CHUNK_MAX, math.ceil(len(grid) / (workers * 4))))
+    workers = min(workers, len(windows) * math.ceil(len(grid) / size))  # no idle process
+    results = [[None] * len(grid) for _ in windows]
+    # "spawn" starts clean processes; forking the server, which runs threads, could copy a
+    # lock some other thread holds and hang the worker.
+    context = multiprocessing.get_context("spawn")
+    with concurrent.futures.ProcessPoolExecutor(
+        workers, mp_context=context, initializer=_init_worker, initargs=(candles, loader._load)
+    ) as pool:
+        tasks = {
+            pool.submit(_run_chunk, base, parameters, ids, grid[start : start + size], window): (
+                w,
+                start,
+            )
+            for w, window in enumerate(windows)
+            for start in range(0, len(grid), size)
+        }
+        try:
+            for task in concurrent.futures.as_completed(tasks):
+                combinations, minutes = task.result()
+                w, start = tasks[task]
+                results[w][start : start + len(combinations)] = combinations
+                loader.minutes.update(minutes)
+                done += len(combinations)
+                if progress is not None:
+                    progress(done, total)
+        except BaseException:
+            pool.shutdown(cancel_futures=True)
+            raise
+    return results
+
+
+# The state of a worker process: its copy of the candles and its own 1m candle cache.
+_worker: dict[str, Any] = {}
+
+
+def _init_worker(candles: pd.DataFrame, load_minutes: pipeline.MinuteLoader) -> None:
+    if hasattr(os, "nice"):
+        os.nice(SEARCH_NICE)
+    _worker["candles"] = candles
+    _worker["loader"] = _MinuteCache(load_minutes)
+
+
+def _run_chunk(base, parameters, ids, points, window):
+    """Run some combinations in a worker; also return the 1m candles it loaded for them, so
+    the search knows every candle it used."""
+    loader = _worker["loader"]
+    known = set(loader.minutes)
+    combinations = [
+        _run_one(
+            base, parameters, dict(zip(ids, point, strict=True)), window, _worker["candles"], loader
+        )
+        for point in points
+    ]
+    return combinations, {t: m for t, m in loader.minutes.items() if t not in known}
 
 
 def _run_one(base, parameters, params, window, candles, loader) -> Combination:

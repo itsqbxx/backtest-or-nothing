@@ -7,4 +7,6 @@ from backtester.cli import main
 for stream in (sys.stdout, sys.stderr):
     stream.reconfigure(encoding="utf-8")
 
-raise SystemExit(main())
+# Worker processes of a search start by importing this module; they must not run the CLI.
+if __name__ == "__main__":
+    raise SystemExit(main())

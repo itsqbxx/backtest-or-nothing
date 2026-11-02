@@ -92,6 +92,9 @@ combinations x (window candles + 4 000 for the fixed cost of a backtest) up to 6
 combinations. It prints the ten best
 combinations and the test result.
 
+A search with more than about 2 s of work runs in worker processes on every core but one,
+at a lower priority, so the server stays responsive while it runs; the results are the same.
+
 With `"walk_forward": {"train_days": 365, "test_days": 90}` instead of `train_end`
 (`examples/searches/sol_sma_walk_forward.json`) the split repeats: the grid runs on 365 days,
 its best combination on the next 90, then both move forward 90 days, to the end of the

@@ -22,6 +22,7 @@ from backtester.engine import WARMUP_BARS, BacktestResult
 from backtester.pipeline import run_with_minutes
 from backtester.schema import Strategy, StrategyValidationError, parse_strategy
 from backtester.search import (
+    SEARCH_WORKERS,
     SearchResult,
     SearchSpecError,
     WalkForwardResult,
@@ -248,10 +249,20 @@ def _search(path: Path, cache_dir: Path) -> int:
         )
         if spec.get("walk_forward") is not None:
             walk_forward = run_walk_forward(
-                spec, candles, load_minutes=load_minute_candles, progress=progress
+                spec,
+                candles,
+                load_minutes=load_minute_candles,
+                progress=progress,
+                workers=SEARCH_WORKERS,
             )
         else:
-            result = run_search(spec, candles, load_minutes=load_minute_candles, progress=progress)
+            result = run_search(
+                spec,
+                candles,
+                load_minutes=load_minute_candles,
+                progress=progress,
+                workers=SEARCH_WORKERS,
+            )
     except (DataError, httpx.HTTPError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

@@ -246,14 +246,16 @@ test split, walk-forward, multiple assets. Warnings (e.g. too few trades) were d
   fixed cost of one backtest), about 4-4.5 minutes on any interval on the server's Intel
   N150, and at most 100 000 combinations (every one is stored and sent to the browser; the
   heatmap stops at 10 000 cells and the table at 2 000 rows).
-- Search on several CPU cores (later, asked by the user on 2026-10-29): one search uses one
-  core today. Threads do not help: the engine is Python code, and the GIL lets one thread
-  run it at a time. Run the combinations in N-1 worker processes (`ProcessPoolExecutor`,
-  the candles sent once per process) at a lower priority (`nice`), so one core stays free
-  and the site and normal backtests stay responsive; about 2.5-3x faster on the server's 4
-  cores, same results, and the work budget can grow by as much. The worker count is a named
-  setting. Open point: the processes must share the 1m candles of rule 19 instead of
-  downloading them each.
+- Search on several CPU cores (asked by the user on 2026-10-29, done 2026-11-02 so that the
+  server works normally during a search): threads do not help, the engine is Python code
+  and the GIL lets one thread run it at a time. A search with more than about 2 s of work
+  (`SEARCH_PARALLEL_MIN_STEPS`) runs its combinations in `SEARCH_WORKERS` worker processes
+  (every core but one: 3 on the server) started with "spawn", at `nice` 10, in tasks of at
+  most 50 combinations; the candles go to each process once, each process keeps its own 1m
+  candles and sends back the ones it loaded, so the result and its data hash are the same
+  as in one process. Known cost: a 1m candle needed by combinations in two processes is
+  downloaded twice. The work budget was not raised: a search now ends sooner (on 3 workers
+  about 2.5-3x).
 - Search ranges proposed by the language model (asked by the user on 2026-10-29): a button
   on the search form asks DeepSeek for sensible ranges of the strategy's parameters (e.g.
   SMA 5-50 step 5 for a fast average, RSI thresholds 20-40, stop loss 2-10 %), within the

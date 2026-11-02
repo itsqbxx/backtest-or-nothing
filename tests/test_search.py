@@ -7,6 +7,8 @@ from datetime import date
 import pytest
 from test_engine import ABOVE_100, BELOW_90, BOTH, START, cond, day, minutes, setup, with_bars
 
+from backtester import data
+from backtester import search as search_module
 from backtester.engine import run_backtest
 from backtester.schema import parse_strategy
 from backtester.search import (
@@ -424,3 +426,68 @@ def test_a_walk_forward_round_without_any_result_leaves_the_join_empty():
     assert all(r.best is None and r.test_metrics is None for r in result.rounds)
     assert result.metrics is None and result.equity is None
     assert walk_forward_json(result)["equity"] is None
+
+
+# Worker processes import their loader by name, so it is a module-level function.
+def minutes_of_day_2(symbol, timeframe, open_times):
+    return {day(2): minutes([(110, 122, 109)])}
+
+
+def test_worker_processes_give_the_same_result_and_1m_candles(monkeypatch):
+    monkeypatch.setattr(search_module, "SEARCH_PARALLEL_MIN_STEPS", 0)  # use them anyway
+    base = strategy_json(4, ABOVE_100, BELOW_90, stop_loss_pct=5, take_profit_pct=10)
+    _, candles = setup([50, 110, 108, 108], ABOVE_100, BELOW_90)
+    candles = with_bars(candles, BOTH)
+    # A stop loss of 0 is invalid: the error rows must come back from the workers too.
+    search = {
+        "strategy": base,
+        "ranges": {
+            "stop_loss_pct": {"from": 0, "to": 8, "step": 1},
+        },
+        "metric": "total_return_pct",
+    }
+    calls = []
+    alone = run_search(search, candles, load_minutes=minutes_of_day_2)
+    together = run_search(
+        search,
+        candles,
+        load_minutes=minutes_of_day_2,
+        workers=2,
+        progress=lambda done, total: calls.append((done, total)),
+    )
+
+    assert together.combinations == alone.combinations
+    assert sum(c.error is not None for c in together.combinations) == 1
+    assert together.best == alone.best
+    assert together.data_sha256 == alone.data_sha256 != data.candles_sha256(candles)
+    assert calls[-1] == (9, 9)
+    assert [done for done, _ in calls] == sorted(done for done, _ in calls)
+
+
+def test_worker_processes_give_the_same_walk_forward(monkeypatch):
+    monkeypatch.setattr(search_module, "SEARCH_PARALLEL_MIN_STEPS", 0)
+    base = strategy_json(len(CLOSES), ENTRY, EXIT)
+    _, candles = setup(CLOSES, ENTRY, EXIT)
+    search = {
+        "strategy": base,
+        "ranges": {"value 90 vs close": {"from": 75, "to": 90, "step": 5}},
+        "metric": "total_return_pct",
+        "walk_forward": {"train_days": 3, "test_days": 2},
+    }
+    alone = run_walk_forward(search, candles, load_minutes=no_minutes)
+    together = run_walk_forward(search, candles, load_minutes=no_minutes, workers=2)
+
+    assert together.rounds == alone.rounds
+    assert together.metrics == alone.metrics
+    assert together.equity.equals(alone.equity)
+
+
+def test_a_small_search_runs_without_worker_processes(monkeypatch):
+    def no_processes(*args, **kwargs):
+        raise AssertionError("no worker processes expected")
+
+    monkeypatch.setattr(search_module.concurrent.futures, "ProcessPoolExecutor", no_processes)
+    result = run_search(
+        spec(), setup([50] * 5, SMA, SMA_EXIT)[1], load_minutes=no_minutes, workers=4
+    )
+    assert len(result.combinations) == 2
