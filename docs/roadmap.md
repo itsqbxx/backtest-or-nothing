@@ -19,6 +19,7 @@ understood, and sees a deterministic backtest on real Binance data on an interac
 | 4 | Stop loss, take profit, risk sizing, 15m–1d intervals | done | no |
 | 5 | Robustness: 1m resolution, parameter search, train/test, walk-forward, more assets | in progress | no |
 | 6 | Market scanner, alerts | optional | no |
+| 7 | Price-structure strategies: pivots, Fibonacci, zones, harmonic patterns | planned | no |
 
 **MVP** = Stages 0–3C: one deployed portal where a strategy goes from Polish text to a
 backtest on a chart. The MVP is private (behind a password); the portal goes public after
@@ -365,6 +366,41 @@ with funding, multiple assets side by side, then the shared-capital portfolio. W
 
 - Market scanner.
 - Alerts (e.g. email or Telegram) on a schedule.
+
+## Stage 7: price-structure strategies (planned)
+
+Asked by the user on 2026-11-02; planned after the limit / stop entry orders (Stage 5). A
+first set: the user will extend it with more options. Strategies built on the shape of the
+price rather than on indicators. Two rules hold for every step:
+
+- Every "zone" and "pattern" has a strict definition with named parameters (window lengths,
+  ratios, tolerances); validation never guesses what was meant.
+- The engine never looks ahead: a pivot is known only after the N candles that confirm it,
+  so a strategy can use it from that candle on, never from the pivot itself.
+
+Steps, in this order:
+
+1. Pivots (swing high / low): the extreme value in a window of N candles on each side,
+   confirmed after N candles.
+2. Fibonacci levels (e.g. 38.2 / 50 / 61.8 %) from the last confirmed swing, with a clear
+   rule for which swing is the "last" one.
+3. Support / resistance and supply / demand zones: one named definition each (e.g. a
+   cluster of pivots, or a consolidation before a strong move).
+4. Harmonic XABCD patterns (Gartley, Bat, Butterfly, ...) with their ratios and tolerances
+   as parameters.
+5. Simpler rules beyond indicators, possible earlier: a breakout of the N-candle high / low
+   (Donchian), candle patterns, higher highs and higher lows, volume and time-of-day
+   filters, a stop from volatility (ATR).
+
+Needed first:
+
+- Limit / stop entry orders (already queued in Stage 5): "buy at 61.8 %" is a limit order.
+- Drawing levels, zones and patterns on the chart (the React frontend, Stage 3E), so the
+  user can see that the engine finds what they would draw.
+- A new version of the strategy schema (`schema_version` 2): today an operand is only an
+  indicator or a number.
+- The Polish read-back (`describe.py`) saying exactly what the engine computes for each
+  level, zone and pattern.
 
 ## Decisions
 

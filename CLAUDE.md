@@ -234,7 +234,12 @@ Stored in [tests/golden_results.json](tests/golden_results.json), checked by
   private behind a password; home network / VPN only until a domain and HTTPS exist.
 - 3D public launch: accounts, limits, legal pages; the portal goes public after it.
 - 4 stops / take profit / risk sizing / 15m-1d intervals (done); 5 robustness (below);
-  6 optional market scanner, alerts.
+  6 optional market scanner, alerts; 7 price-structure strategies (asked 2026-11-02, after
+  the limit / stop entry orders, to be extended with more options): pivots confirmed after
+  N candles (no look-ahead), Fibonacci levels, support / resistance and supply / demand
+  zones, harmonic XABCD patterns, simpler rules (Donchian breakout, candle patterns, higher
+  highs / lows, volume and time filters, ATR stop); every zone and pattern has a strict,
+  parameterised definition.
 - Stage 5 order (2026-10-29): 1m resolution of rule 19 (done), parameter search with a
   train/test split (done; background job in the server process), walk-forward (done),
   search suggestions by DeepSeek (done); proposed next (2026-11-02): limit / stop entry orders,
