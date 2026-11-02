@@ -273,9 +273,14 @@ with funding, multiple assets side by side, then the shared-capital portfolio. W
   training part, or the walk-forward train and test lengths). Like a translation, it only
   proposes: the
   ranges fill the form, stay editable, and nothing runs until the user presses Start; the
-  model never sees results, so it cannot pick ranges around the best ones. Open points: the
-  prompt (timeframe, indicator, window length as input), a validation of the answer like
-  `validate_spec`, recorded answers for the tests, and the cost per click.
+  model never sees results, so it cannot pick ranges around the best ones. Done on
+  2026-11-02 (`backtester/suggest.py`, `POST /api/searches/suggest`): the model gets the
+  strategy, its window, its parameters with their current values and the limits, and
+  returns 2-4 named proposals (ranges with a reason each, metric, split). Each is checked
+  with `validate_spec`; one with problems is shown with them, never trimmed. Proposals are
+  asked to stay within `SUGGESTED_COMBINATIONS` = 1000 combinations. One click is one
+  request of about 1 100 tokens in and 700-1 100 out. Recorded answers for three strategies
+  are in `tests/fixtures/deepseek_suggest/`.
 - Walk-forward testing: the split repeated on rolling windows. Decided with the user on
   2026-11-02: `"walk_forward": {"train_days", "test_days"}` in the search spec (instead of
   `train_end`); the training part keeps its length and rolls forward by the test length, so

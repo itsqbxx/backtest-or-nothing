@@ -101,6 +101,12 @@ its best combination on the next 90, then both move forward 90 days, to the end 
 window. It prints every round's choice and the test parts joined into one result; the work
 limit counts the grid of every round.
 
+On the search form, **Zaproponuj (DeepSeek)** asks the language model for 2-4 different
+ways to search the strategy (for example narrow around the current values, wide, the stop
+and take profit, walk-forward), each with a reason. The model sees the strategy and its
+parameters, never a result. Choosing a proposal only fills the form; nothing runs until
+**Start**. It needs the DeepSeek key and is one paid request per click.
+
 ### From a text to a strategy
 
 `translate` needs a DeepSeek API key in the `DEEPSEEK_API_KEY` environment variable. On
@@ -144,6 +150,7 @@ a text leaves out from `examples/settings/base.json` and lists every field it fi
 | `POST /api/runs/{id}/approve` | | marks the run approved (no new computation) |
 | `POST /api/searches/parameters` | `{"strategy": {...}, "walk_forward": null or {...}}` | the parameters a search can vary, the metrics, the combination limit; with `walk_forward` its limit per round and its `rounds` |
 | `POST /api/searches` | `{"strategy", "ranges", "metric", "train_end", "walk_forward"}` | 202: search id and number of backtests (combinations x rounds); the search runs in the background |
+| `POST /api/searches/suggest` | `{"strategy": {...}, "language": "pl" or "en"}` | 2-4 search proposals from DeepSeek: name, reason, `spec` (ranges, metric, `train_end` or `walk_forward`), a reason per parameter, and the `errors` validation found (empty: it can run) |
 | `GET /api/searches?limit=&offset=` | | past searches, newest first |
 | `GET /api/searches/{id}` | | status, progress, and when done every combination, the best one and the test result |
 
@@ -174,7 +181,8 @@ backtester/web/  the web app: index.html, app.js, style.css, vendored lightweigh
 deploy/          Docker Compose + Caddy for the server, setup / update / backup / restore scripts
 examples/        example strategies (JSON); examples/settings/ holds --base settings files,
                  examples/searches/ parameter search files
-scripts/         record_deepseek_answers.py (re-records the model answers used by the tests)
+scripts/         record_deepseek_answers.py, record_deepseek_suggestions.py (re-record the
+                 model answers used by the tests)
 tests/           tests, golden_results.json (reference numbers), fixtures/ (recorded answers)
 docs/            strategy schema, engine rules, roadmap, manual test checklist, deployment
 Dockerfile       the app image; constraints.txt pins its package versions

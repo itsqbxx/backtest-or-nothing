@@ -90,6 +90,18 @@ Tick each item; anything that does not match is a bug.
 - [ ] **Przeszukania** in the top bar lists the searches with their status, best return and
       test return; a search left running when the server stopped shows **przerwane**.
 
+## Search proposals (DeepSeek, one paid request per click)
+
+- [ ] **Zaproponuj (DeepSeek)** on the SOL SMA15/SMA30 search form shows "Pytam model…",
+      then 2-4 cards, each with a name, a reason and "Kombinacji: … · metryka: … · …"; the
+      button then reads **Zaproponuj ponownie**.
+- [ ] **Użyj tej propozycji** frames the card, fills from / to / step, the metric and the
+      split (date, or walk-forward days with its rounds), and shows "Model: …" under each
+      parameter it changed; a parameter the proposal leaves out is set to its current value.
+- [ ] **Start** on a filled proposal runs it like a search typed by hand.
+- [ ] Without a DeepSeek key on the server the card area shows "Model nie dał propozycji:"
+      with the error; the form stays usable.
+
 ## History screen
 
 - [ ] Runs are listed newest first; a failed run has the red **błąd** badge and its reason

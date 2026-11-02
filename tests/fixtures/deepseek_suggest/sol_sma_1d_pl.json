@@ -1,0 +1,28 @@
+{
+  "id": "549b8ea7-c730-4c27-be60-dca698e8a59d",
+  "object": "chat.completion",
+  "created": 1793586683,
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"suggestions\": [{\"name\": \"Wąskie otoczenie obecnych wartości\", \"reason\": \"Sprawdza, czy obecna para SMA 15/30 jest blisko lokalnego optimum i jak czuła jest na drobne przesunięcia okresów.\", \"metric\": \"return_over_drawdown\", \"split\": {\"mode\": \"none\"}, \"ranges\": {\"sma(15)\": {\"from\": 10, \"to\": 20, \"step\": 1, \"reason\": \"Drobne przesunięcia szybkiej średniej wokół 15.\"}, \"sma(30)\": {\"from\": 25, \"to\": 40, \"step\": 1, \"reason\": \"Drobne przesunięcia wolnej średniej wokół 30, zawsze dłuższej niż szybka.\"}}}, {\"name\": \"Szeroka eksploracja par SMA\", \"reason\": \"Przeszukuje szeroki zakres okresów, aby znaleźć zupełnie inne pary SMA o lepszym stosunku zysku do obsunięcia.\", \"metric\": \"return_over_drawdown\", \"split\": {\"mode\": \"none\"}, \"ranges\": {\"sma(15)\": {\"from\": 5, \"to\": 50, \"step\": 5, \"reason\": \"Szeroki zakres szybkich średnich od krótkich do średnich.\"}, \"sma(30)\": {\"from\": 20, \"to\": 120, \"step\": 10, \"reason\": \"Szeroki zakres wolnych średnich, zawsze powyżej szybkiej.\"}}}, {\"name\": \"Podział trening test\", \"reason\": \"Wybiera najlepszą parę na pierwszych latach i sprawdza ją raz na późniejszym okresie, co pokazuje odporność na dane spoza próby.\", \"metric\": \"return_over_drawdown\", \"split\": {\"mode\": \"train_test\", \"train_end\": \"2025-10-01\"}, \"ranges\": {\"sma(15)\": {\"from\": 5, \"to\": 40, \"step\": 5, \"reason\": \"Umiarkowany zakres szybkich średnich do selekcji na treningu.\"}, \"sma(30)\": {\"from\": 20, \"to\": 100, \"step\": 10, \"reason\": \"Umiarkowany zakres wolnych średnich, zawsze dłuższych niż szybka.\"}}}, {\"name\": \"Walk-forward z oknem kroczącym\", \"reason\": \"Testuje stabilność parametrów w kolejnych oknach czasowych, co ujawnia, czy dobra para SMA działa konsekwentnie w różnych reżimach rynku.\", \"metric\": \"return_over_drawdown\", \"split\": {\"mode\": \"walk_forward\", \"train_days\": 365, \"test_days\": 90}, \"ranges\": {\"sma(15)\": {\"from\": 10, \"to\": 30, \"step\": 5, \"reason\": \"Krótki zakres szybkich średnich dla ograniczenia liczby kombinacji w rundach.\"}, \"sma(30)\": {\"from\": 40, \"to\": 80, \"step\": 10, \"reason\": \"Krótki zakres wolnych średnich, zawsze powyżej szybkiej.\"}}}]}"
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1060,
+    "completion_tokens": 741,
+    "total_tokens": 1801,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "prompt_cache_hit_tokens": 0,
+    "prompt_cache_miss_tokens": 1060
+  },
+  "system_fingerprint": "bc19ba97cbe016479903222bb1578db6"
+}

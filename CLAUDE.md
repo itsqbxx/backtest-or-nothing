@@ -214,8 +214,8 @@ Stored in [tests/golden_results.json](tests/golden_results.json), checked by
 - 4 stops / take profit / risk sizing / 15m-1d intervals (done); 5 robustness (below);
   6 optional market scanner, alerts.
 - Stage 5 order (2026-10-29): 1m resolution of rule 19 (done), parameter search with a
-  train/test split (done; background job in the server process), walk-forward (done);
-  proposed next (2026-11-02): search suggestions by DeepSeek, limit / stop entry orders,
+  train/test split (done; background job in the server process), walk-forward (done),
+  search suggestions by DeepSeek (done); proposed next (2026-11-02): limit / stop entry orders,
   short positions with historical funding, multiple assets side by side, then a
   shared-capital portfolio.
   Warnings were dropped.

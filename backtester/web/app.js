@@ -121,6 +121,11 @@ const POLISH = [
   [/train_days (\d+) leaves no test part in the (\d+)-day window/g,
     "trening $1 dni nie zostawia miejsca na test w okresie $2 dni"],
   [/walk_forward: /g, "walk-forward: "],
+  [/split\.mode must be one of none, train_test, walk_forward; got (.+)/g,
+    "tryb podziału musi być jednym z: bez podziału, trening i test, walk-forward; jest $1"],
+  [/the strategy has no parameters to vary/g, "strategia nie ma parametrów do zmiany"],
+  [/the model answer has no 'suggestions' list/g, "odpowiedź modelu nie ma listy propozycji"],
+  [/the model answer is not valid JSON/g, "odpowiedź modelu nie jest poprawnym JSON-em"],
   [/'to' must not be below 'from'/g, "„do” nie może być mniejsze niż „od”"],
   [/a period range needs whole numbers/g, "zakres okresu wymaga liczb całkowitych"],
   [/the server stopped before the search finished/g, "serwer zatrzymał się przed końcem przeszukania"],
@@ -1004,6 +1009,7 @@ async function renderSearchForm(runId) {
     "Każda kombinacja to osobny backtest, liczony tak samo jak zwykły."));
 
   const ranges = {};
+  const reasonBoxes = {};  // the model's reason for each parameter, after a proposal is used
   const counter = el("span", { class: "muted" });
   const startButton = el("button", { onclick: () => start() }, "Start");
   const errorBox = el("div");
@@ -1044,8 +1050,10 @@ async function renderSearchForm(runId) {
       r.input.push(node);
       return el("td", {}, node);
     };
+    reasonBoxes[p.id] = el("div", { class: "small model-reason" });
     return el("tr", {},
-      el("td", {}, el("strong", {}, paramName(p)), el("div", { class: "muted small" }, paramHint(p))),
+      el("td", {}, el("strong", {}, paramName(p)), el("div", { class: "muted small" }, paramHint(p)),
+        reasonBoxes[p.id]),
       input("from"), input("to"), input("step"));
   });
 
@@ -1143,7 +1151,86 @@ async function renderSearchForm(runId) {
     errorBox.replaceChildren(notice("error", "Nie udało się uruchomić przeszukiwania:", data.errors));
   }
 
+  // ---- proposals from the language model
+  const suggestBox = el("div");
+  const suggestButton = el("button", { class: "secondary", onclick: () => askModel() }, "Zaproponuj (DeepSeek)");
+
+  async function askModel() {
+    suggestButton.disabled = true;
+    suggestButton.textContent = "Pytam model… (kilka–kilkanaście sekund)";
+    const { ok, data } = await api("POST", "/api/searches/suggest", { strategy, language: "pl" });
+    suggestButton.disabled = false;
+    suggestButton.textContent = "Zaproponuj ponownie";
+    if (!ok) {
+      suggestBox.replaceChildren(notice("error", "Model nie dał propozycji:", data.errors));
+      return;
+    }
+    const cards = data.suggestions.map((s) => {
+      const card = el("div", { class: "suggestion" },
+        el("strong", {}, s.name),
+        el("p", { class: "small" }, s.reason),
+        el("p", { class: "muted small" }, suggestionSummary(s.spec)),
+        notice("warn", "Ta propozycja ma problemy (formularz je pokaże):", s.errors),
+        el("button", {
+          class: "secondary small",
+          onclick: () => {
+            cards.forEach((other) => other.classList.toggle("chosen", other === card));
+            useSuggestion(s);
+          },
+        }, "Użyj tej propozycji"));
+      return card;
+    });
+    suggestBox.replaceChildren(
+      el("p", { class: "muted small" },
+        "Propozycje modelu językowego: nazwy i uzasadnienia to jego słowa. Model nie widział żadnych wyników. ",
+        "Wybrana propozycja tylko wypełnia formularz; sprawdź ją i zmień, zanim klikniesz Start."),
+      el("div", { class: "suggestions" }, cards));
+  }
+
+  // "Kombinacji: 121 · metryka: Zwrot · walk-forward 365 / 90 dni"
+  function suggestionSummary(spec) {
+    const count = parameters.reduce((total, p) => {
+      const r = spec.ranges[p.id];
+      return total * (r ? rangeCount(r.from, r.to, r.step) || 1 : 1);
+    }, 1);
+    const split = spec.walk_forward
+      ? `walk-forward ${spec.walk_forward.train_days} / ${spec.walk_forward.test_days} dni (kombinacje w każdej rundzie)`
+      : spec.train_end ? `trening do ${spec.train_end}` : "bez podziału";
+    return `Kombinacji: ${count} · metryka: ${METRIC_NAMES[spec.metric] || spec.metric} · ${split}`;
+  }
+
+  function useSuggestion(s) {
+    for (const p of parameters) {
+      const r = ranges[p.id];
+      const proposed = s.spec.ranges[p.id];
+      // A parameter the proposal leaves out keeps its current value.
+      Object.assign(r, proposed ? { from: proposed.from, to: proposed.to, step: proposed.step }
+        : { from: p.current, to: p.current });
+      r.input.forEach((node, i) => { node.value = String(r[["from", "to", "step"][i]]); });
+      reasonBoxes[p.id].textContent = s.reasons[p.id] ? `Model: ${s.reasons[p.id]}` : "";
+    }
+    if (metrics.includes(s.spec.metric)) metricSelect.value = s.spec.metric;
+    mode = s.spec.walk_forward ? "walk_forward" : s.spec.train_end ? "split" : "none";
+    if (s.spec.train_end) trainEnd.value = s.spec.train_end;
+    if (s.spec.walk_forward) {
+      trainDays.value = String(s.spec.walk_forward.train_days);
+      testDays.value = String(s.spec.walk_forward.test_days);
+    }
+    modeChoices.forEach((label) => {
+      const radio = label.querySelector("input");
+      radio.checked = radio.value === mode;
+    });
+    errorBox.replaceChildren(notice("warn", `Propozycja „${s.name}” ma problemy:`, s.errors) || "");
+    showMode();
+  }
+
   app.append(
+    el("section", { class: "card" },
+      el("h2", {}, "Propozycje modelu"),
+      el("p", { class: "muted small" },
+        "Model DeepSeek zaproponuje kilka różnych sposobów przeszukania tej strategii (płatne zapytanie, tylko po kliknięciu)."),
+      el("div", { class: "actions" }, suggestButton),
+      suggestBox),
     el("section", { class: "card" },
       el("h2", {}, "Zakresy"),
       el("div", { class: "table-wrap" }, el("table", { class: "ranges" },

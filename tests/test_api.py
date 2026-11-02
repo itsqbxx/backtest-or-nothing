@@ -16,6 +16,7 @@ from backtester.data import BinanceError, DataError
 from backtester.engine import ENGINE_VERSION
 from backtester.schema import parse_strategy
 from backtester.storage import RunStore
+from backtester.suggest import Suggestion, SuggestionError
 from backtester.translate import Translation, TranslationError, missing_fields
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -94,10 +95,14 @@ def no_minute_candles(symbol, timeframe, open_times):
     raise AssertionError(f"unexpected 1m candle request for {open_times}")
 
 
+def no_suggest(strategy, *, language):
+    raise AssertionError("no search suggestions expected")
+
+
 def client(store, **overrides) -> TestClient:
     options = dict(store=store, settings_path=SETTINGS, load_candles=fake_candles,
                    load_minute_candles=no_minute_candles, translate=fake_translate(),
-                   search_workers=None)
+                   search_workers=None, suggest=no_suggest)
     options.update(overrides)
     return TestClient(api.create_app(**options))
 
@@ -467,6 +472,51 @@ def test_search_parameters_of_a_strategy(store):
     assert body["metrics"] == ["total_return_pct", "return_over_drawdown"]
     assert body["max_combinations"] == 100_000  # 5 daily candles: the fixed cap
     assert body["rounds"] is None
+
+
+def test_search_suggestions_come_from_the_model_and_are_checked(store):
+    asked = []
+
+    def fake_suggest(strategy, *, language):
+        asked.append((strategy, language))
+        return (
+            Suggestion(
+                "Szeroko",
+                "Duży zakres progu.",
+                {"ranges": {"value 100 vs close": {"from": 90, "to": 120, "step": 10}},
+                 "metric": "total_return_pct"},
+                {"value 100 vs close": "próg wejścia"},
+                (),
+            ),
+        )
+
+    http = client(store, suggest=fake_suggest)
+    response = http.post("/api/searches/suggest", json={"strategy": STRATEGY, "language": "en"})
+    assert response.status_code == 200
+    assert response.json() == {"suggestions": [{
+        "name": "Szeroko",
+        "reason": "Duży zakres progu.",
+        "spec": {"ranges": {"value 100 vs close": {"from": 90, "to": 120, "step": 10}},
+                 "metric": "total_return_pct"},
+        "reasons": {"value 100 vs close": "próg wejścia"},
+        "errors": [],
+    }]}
+    assert asked == [(STRATEGY, "en")]
+    assert store.count_searches() == 0  # a proposal never runs by itself
+
+
+def test_search_suggestion_errors(store):
+    def failing(strategy, *, language):
+        raise SuggestionError("DeepSeek API error: HTTP 500: busy")
+
+    http = client(store, suggest=failing)
+    response = http.post("/api/searches/suggest", json={"strategy": STRATEGY})
+    assert response.status_code == 502
+    assert response.json()["errors"] == ["DeepSeek API error: HTTP 500: busy"]
+    bad = http.post("/api/searches/suggest", json={"strategy": STRATEGY, "language": "de"})
+    assert bad.status_code == 422
+    invalid = http.post("/api/searches/suggest", json={"strategy": {**STRATEGY, "timeframe": "1w"}})
+    assert invalid.status_code == 422
 
 
 def test_search_parameters_of_a_walk_forward(store):

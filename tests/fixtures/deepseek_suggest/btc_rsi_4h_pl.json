@@ -1,0 +1,28 @@
+{
+  "id": "0eac0d04-06a4-4e30-8e31-7cf33f698500",
+  "object": "chat.completion",
+  "created": 1793586688,
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"suggestions\": [{\"name\": \"Wąska siatka wokół obecnych wartości\", \"reason\": \"Sprawdza, czy obecne ustawienia RSI i poziomów 30/70 są blisko lokalnego optimum i czy drobne korekty poprawiają wynik.\", \"metric\": \"return_over_drawdown\", \"split\": {\"mode\": \"none\"}, \"ranges\": {\"rsi(14)\": {\"from\": 10, \"to\": 20, \"step\": 2, \"reason\": \"Okres RSI wokół 14; krótszy reaguje szybciej, dłuższy wygładza sygnały.\"}, \"value 30 vs rsi(14)\": {\"from\": 25, \"to\": 35, \"step\": 5, \"reason\": \"Próg wejścia wokół 30; niższy daje mniej, ale głębszych sygnałów.\"}, \"value 70 vs rsi(14)\": {\"from\": 65, \"to\": 75, \"step\": 5, \"reason\": \"Próg wyjścia wokół 70; wpływa na czas trzymania pozycji.\"}, \"stop_loss_pct\": {\"from\": 2, \"to\": 4, \"step\": 1, \"reason\": \"Stop wokół 3% dopasowany do 4h; sprawdza czułość na stop.\"}, \"take_profit_pct\": {\"from\": 4, \"to\": 8, \"step\": 2, \"reason\": \"Take profit wokół 6%; relacja do stopu kształtuje R/R.\"}}}, {\"name\": \"Szeroka eksploracja progów RSI\", \"reason\": \"Bada szeroki zakres okresu RSI i progów wejścia/wyjścia, by znaleźć zupełnie inne rejony parametrów niż obecne.\", \"metric\": \"total_return_pct\", \"split\": {\"mode\": \"none\"}, \"ranges\": {\"rsi(14)\": {\"from\": 5, \"to\": 30, \"step\": 5, \"reason\": \"Szeroki zakres okresu RSI od szybkiego do wolnego.\"}, \"value 30 vs rsi(14)\": {\"from\": 15, \"to\": 40, \"step\": 5, \"reason\": \"Szeroki zakres progu wejścia; niższe progi łapią więcej spadków.\"}, \"value 70 vs rsi(14)\": {\"from\": 55, \"to\": 85, \"step\": 5, \"reason\": \"Szeroki zakres progu wyjścia; wyższe trzymają pozycję dłużej.\"}}}, {\"name\": \"Strojenie stop loss i take profit\", \"reason\": \"Przy stałych sygnałach RSI sprawdza, jak dobór stopu i celu zysku wpływa na zwrot i gładkość krzywej kapitału.\", \"metric\": \"return_over_drawdown\", \"split\": {\"mode\": \"none\"}, \"ranges\": {\"stop_loss_pct\": {\"from\": 1, \"to\": 6, \"step\": 1, \"reason\": \"Zakres stopu od ciasnego do luźnego na 4h.\"}, \"take_profit_pct\": {\"from\": 2, \"to\": 12, \"step\": 2, \"reason\": \"Zakres take profit; pozwala testować różne relacje R/R.\"}}}, {\"name\": \"Walk-forward z szerokim RSI\", \"reason\": \"Sprawdza odporność najlepszych parametrów RSI w kolejnych oknach czasowych, ograniczając ryzyko przefitowania.\", \"metric\": \"return_over_drawdown\", \"split\": {\"mode\": \"walk_forward\", \"train_days\": 365, \"test_days\": 90}, \"ranges\": {\"rsi(14)\": {\"from\": 10, \"to\": 20, \"step\": 5, \"reason\": \"Umiarkowany zakres okresu RSI wokół 14.\"}, \"value 30 vs rsi(14)\": {\"from\": 25, \"to\": 35, \"step\": 5, \"reason\": \"Próg wejścia wokół 30 dla stabilności sygnałów.\"}, \"value 70 vs rsi(14)\": {\"from\": 65, \"to\": 75, \"step\": 5, \"reason\": \"Próg wyjścia wokół 70 dla spójności z wejściem.\"}, \"stop_loss_pct\": {\"from\": 2, \"to\": 4, \"step\": 1, \"reason\": \"Stop wokół 3% dopasowany do zmienności 4h.\"}, \"take_profit_pct\": {\"from\": 4, \"to\": 8, \"step\": 2, \"reason\": \"Take profit wokół 6% dla kontroli R/R.\"}}}]}"
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1184,
+    "completion_tokens": 1119,
+    "total_tokens": 2303,
+    "prompt_tokens_details": {
+      "cached_tokens": 512
+    },
+    "prompt_cache_hit_tokens": 512,
+    "prompt_cache_miss_tokens": 672
+  },
+  "system_fingerprint": "bc19ba97cbe016479903222bb1578db6"
+}

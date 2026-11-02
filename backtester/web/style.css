@@ -247,4 +247,21 @@ th.clickable { cursor: pointer; user-select: none; }
 td.clickable { cursor: pointer; }
 button.small { padding: 2px 10px; font-size: 0.8rem; }
 .chart.short { height: 340px; }
+.suggestions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.suggestion {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.suggestion p { margin: 0; }
+.suggestion button { align-self: flex-start; margin-top: auto; }
+.suggestion.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.model-reason { color: var(--accent); margin-top: 2px; }
 [hidden] { display: none !important; }

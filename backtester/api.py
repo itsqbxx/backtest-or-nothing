@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backtester import data, pipeline
 from backtester import search as searching
+from backtester import suggest as suggester
 from backtester import translate as translator
 from backtester.describe import describe
 from backtester.engine import ENGINE_VERSION, WARMUP_BARS, BacktestResult
@@ -65,6 +66,7 @@ SEARCH_PROGRESS_INTERVAL_S = 0.5
 CandleLoader = Callable[..., pd.DataFrame]
 _log = logging.getLogger(__name__)
 Translator = Callable[[str], translator.Translation]
+Suggester = Callable[..., tuple[suggester.Suggestion, ...]]
 
 
 class _Body(BaseModel):
@@ -92,6 +94,11 @@ class SearchRequest(_Body):
     walk_forward: dict[str, Any] | None = None
 
 
+class SuggestRequest(_Body):
+    strategy: dict[str, Any]
+    language: str = "pl"
+
+
 class SearchParametersRequest(_Body):
     strategy: dict[str, Any]
     walk_forward: dict[str, Any] | None = None
@@ -112,6 +119,7 @@ def create_app(
     load_candles: CandleLoader = data.load_candles,
     load_minute_candles: pipeline.MinuteLoader = data.load_minute_candles,
     translate: Translator = translator.translate,
+    suggest: Suggester = suggester.suggest,
     background_searches: bool = True,
     search_workers: int | None = searching.SEARCH_WORKERS,
 ) -> FastAPI:
@@ -391,6 +399,24 @@ def create_app(
             "max_combinations": searching.max_combinations(strategy, request.walk_forward),
             "rounds": rounds,
         }
+
+    @app.post("/api/searches/suggest")
+    def suggest_searches(request: SuggestRequest) -> dict[str, Any]:
+        """Several search proposals from the language model: a paid request, made only when
+        the user asks. The model never sees a result; the proposals only fill the form."""
+        _validate(request.strategy)
+        if request.language not in suggester.LANGUAGES:
+            raise ApiError(
+                422, [f"unsupported language {request.language!r}; allowed: "
+                      f"{', '.join(suggester.LANGUAGES)}"]
+            )
+        if not searching.find_parameters(request.strategy):
+            raise ApiError(422, ["the strategy has no parameters to vary"])
+        try:
+            suggestions = suggest(request.strategy, language=request.language)
+        except suggester.SuggestionError as exc:
+            raise ApiError(502, [str(exc)]) from None
+        return {"suggestions": [suggester.suggestion_json(s) for s in suggestions]}
 
     @app.post("/api/searches", status_code=202)
     def start_search(request: SearchRequest) -> dict[str, Any]:
