@@ -198,6 +198,13 @@ Planned after the private MVP; the portal will become public.
   DeepSeek as a processor of the strategy texts, outside the EU), terms of use; check Binance's
   API terms for showing their data publicly.
 - Error tracking and basic usage statistics.
+- Interface languages (asked by the user on 2026-11-02): a switch between Polish and
+  English, built so that more languages are a translation file each. The page texts move
+  to one dictionary per language and the choice is kept in the browser; the read-back
+  (`describe.py`) gets an English version with its own pinned texts; the table that turns
+  the API's English messages into Polish becomes one table per language; the translator
+  already reads any language; the model's reasons in search suggestions come in the page
+  language (`suggest.py` takes a language from the start).
 
 ## Stage 4: risk management and more markets (done 2026-10-28, engine 1.1.0)
 
@@ -258,7 +265,8 @@ with funding, multiple assets side by side, then the shared-capital portfolio. W
   as in one process. Known cost: a 1m candle needed by combinations in two processes is
   downloaded twice. The work budget was not raised: a search now ends sooner (on 3 workers
   about 2.5-3x).
-- Search ranges proposed by the language model (asked by the user on 2026-10-29): a button
+- Search ranges proposed by the language model (asked by the user on 2026-10-29; several
+  different proposals to choose from, asked on 2026-11-02): a button
   on the search form asks DeepSeek for sensible ranges of the strategy's parameters (e.g.
   SMA 5-50 step 5 for a fast average, RSI thresholds 20-40, stop loss 2-10 %), within the
   work budget, with a short reason for each, and the split settings too (the end of the

@@ -35,6 +35,10 @@ interactive chart (Stage 3B, `backtester/web/`, Polish user interface).
   (DeepSeek, from Stage 2B).
 - `backtester/pipeline.py` runs the engine around the 1m candles of rule 19; its network
   access goes through `data.py`.
+- `backtester/suggest.py` (Stage 5): several search proposals from DeepSeek. The model
+  sees the strategy and its parameters, never a result; every proposal is checked with
+  `search.validate_spec` and only fills the search form. Its request goes through
+  `translate.chat_json`, so the network stays in `translate.py`.
 - `backtester/search.py` (Stage 5): the parameter search, no network or file I/O; 1m
   candles come through a loader it is given. The API runs searches on one background
   thread, one at a time; progress and results live in the `searches` table. A search with

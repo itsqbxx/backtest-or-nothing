@@ -4,7 +4,8 @@ The language model only proposes JSON. It must leave out every value the text do
 ``missing_fields`` lists those, and the draft still has to pass ``schema.parse_strategy``.
 The read-back the user approves comes from ``describe.py``, never from the model.
 
-Besides ``data.py`` (Binance), this is the only module in the package that uses the network.
+Besides ``data.py`` (Binance), this is the only module in the package that uses the network:
+``chat_json`` is also the DeepSeek call behind ``suggest.py``.
 """
 
 from __future__ import annotations
@@ -80,6 +81,31 @@ def translate(
         raise TranslationError(
             f"the strategy text has {len(text)} characters; the limit is {MAX_TEXT_CHARS}"
         )
+    content = chat_json(
+        system_prompt(),
+        text,
+        max_tokens=MAX_OUTPUT_TOKENS,
+        cut_off_hint="shorten the text",
+        api_key=api_key,
+        client=client,
+    )
+    return _parse_answer(content)
+
+
+def chat_json(
+    system: str,
+    user: str,
+    *,
+    max_tokens: int,
+    cut_off_hint: str = "",
+    api_key: str | None = None,
+    client: httpx.Client | None = None,
+) -> str:
+    """One DeepSeek chat request whose answer must be a JSON object; returns the answer text.
+
+    ``api_key`` defaults to the ``DEEPSEEK_API_KEY`` environment variable; ``cut_off_hint``
+    ends the error for an answer cut off at ``max_tokens``. Raises ``TranslationError``.
+    """
     key = api_key if api_key is not None else os.environ.get(API_KEY_ENV)
     if not key:
         raise TranslationError(f"no DeepSeek API key: set the {API_KEY_ENV} environment variable")
@@ -87,13 +113,13 @@ def translate(
     payload = {
         "model": DEEPSEEK_MODEL,
         "messages": [
-            {"role": "system", "content": system_prompt()},
-            {"role": "user", "content": text},
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
         ],
         "response_format": {"type": "json_object"},
         "thinking": {"type": THINKING},
         "temperature": TEMPERATURE,
-        "max_tokens": MAX_OUTPUT_TOKENS,
+        "max_tokens": max_tokens,
         "stream": False,
     }
     headers = {"Authorization": f"Bearer {key}"}
@@ -109,7 +135,7 @@ def translate(
         raise TranslationError(
             f"DeepSeek API error: HTTP {response.status_code}: {_error_detail(response)}"
         )
-    return _parse_answer(_message_content(response))
+    return _message_content(response, max_tokens, cut_off_hint)
 
 
 def missing_fields(draft: dict[str, Any]) -> tuple[str, ...]:
@@ -219,7 +245,7 @@ JSON schema of "strategy":
 """
 
 
-def _message_content(response: httpx.Response) -> str:
+def _message_content(response: httpx.Response, max_tokens: int, cut_off_hint: str) -> str:
     try:
         choice = response.json()["choices"][0]
         finish_reason = choice.get("finish_reason")
@@ -227,9 +253,8 @@ def _message_content(response: httpx.Response) -> str:
     except (ValueError, KeyError, IndexError, TypeError):
         raise TranslationError("DeepSeek API returned an unexpected response format") from None
     if finish_reason == "length":
-        raise TranslationError(
-            f"the model answer was cut off at max_tokens={MAX_OUTPUT_TOKENS}; shorten the text"
-        )
+        hint = f"; {cut_off_hint}" if cut_off_hint else ""
+        raise TranslationError(f"the model answer was cut off at max_tokens={max_tokens}{hint}")
     if finish_reason != "stop":
         raise TranslationError(
             f"the model stopped without an answer (finish_reason={finish_reason!r})"
