@@ -15,6 +15,7 @@ understood, and sees a deterministic backtest on real Binance data on an interac
 | 3B | Frontend: strategy screen, chart, results, history | done | yes |
 | 3C | Deployment: Docker, home server over Tailscale, password, CI, backups | done | yes |
 | 3D | Public launch: domain, HTTPS, accounts, limits, legal pages | planned | only if the portal is public |
+| 3E | Frontend moved to React + TypeScript | in progress | no |
 | 4 | Stop loss, take profit, risk sizing, 15m–1d intervals | done | no |
 | 5 | Robustness: 1m resolution, parameter search, train/test, walk-forward, more assets | in progress | no |
 | 6 | Market scanner, alerts | optional | no |
@@ -129,6 +130,35 @@ Screens:
 
 - Loading and error states, a layout that works on a phone, a "not investment advice" note.
 - Checks: a manual test checklist plus a browser smoke test of the main flow.
+
+## Stage 3E: frontend on React + TypeScript (in progress)
+
+Decided with the user on 2026-11-02: the portal is to grow (accounts, languages, more
+screens, portfolio, scanner), so the frontend moves from plain JavaScript to React +
+TypeScript, the most widely used choice, with types that catch mistakes before the page
+runs, and component tests. Built with Vite in `frontend/`; Node.js is needed only to build
+(a stage of the Docker image), the server runs none. The cost: a build step, and package
+updates to keep up with.
+
+- Same hash addresses as the old frontend, so stored links keep working.
+- Every text in a dictionary from the start (i18next, `src/i18n/pl.ts`), so the language
+  switch of Stage 3D is one more dictionary; the API's messages are translated per language.
+- Colors stay CSS variables (light and dark theme); the colors `app.js` wrote into the code
+  (indicator lines, heatmap) become variables too.
+- Packages pinned exactly in `package-lock.json`, each published at least two weeks before
+  it is installed (a newly published package that turns out to be malicious is usually
+  withdrawn within days).
+
+Steps; until the last one the old frontend stays at `/` and the new one is at `/beta/`:
+
+1. Skeleton and the history screen: router, API client, dictionary, styles, tests, `/beta/`
+   in `api.py`, Node stage in the Dockerfile, frontend job in CI (done).
+2. Result: chart (lightweight-charts from npm), equity, trades.
+3. Strategy: translation, read-back, settings, JSON editor, approval.
+4. Parameter search: form with the DeepSeek proposals, search result (heatmap, table,
+   walk-forward), list of searches.
+5. Switch: the new frontend at `/`, `backtester/web/` removed, `docs/manual-test.md` gone
+   through, deployed.
 
 ## Stage 3C: deployment (portal online) (done)
 

@@ -168,8 +168,19 @@ pytest -q -m llm --run-llm    # real DeepSeek API (paid, needs DEEPSEEK_API_KEY)
 ruff check .
 ```
 
-The web app has no automated browser tests; [docs/manual-test.md](docs/manual-test.md) is the
-checklist to go through before merging a frontend change.
+The frontend in `frontend/` (React + TypeScript, Node.js LTS) has its own checks:
+
+```bash
+cd frontend
+npm ci                # exact versions from package-lock.json
+npm run typecheck && npm run lint && npm test
+npm run build         # writes backtester/web_beta/, served at /beta/
+npm run dev           # live reload at http://localhost:5173/beta/, next to `serve`
+```
+
+Screens move to it one by one (Stage 3E in the [roadmap](docs/roadmap.md)); until then the
+old frontend stays at `/`. [docs/manual-test.md](docs/manual-test.md) is the checklist to go
+through in the browser before merging a frontend change.
 
 ## Layout
 
@@ -178,6 +189,8 @@ backtester/      package: data, schema, indicators, engine, metrics, describe, t
                  pipeline (1m candles for rule 19), search (parameter search),
                  storage (run and search history), api (FastAPI), cli
 backtester/web/  the web app: index.html, app.js, style.css, vendored lightweight-charts
+frontend/        the web app moving to React + TypeScript (Vite); built into
+                 backtester/web_beta/ and served at /beta/
 deploy/          Docker Compose + Caddy for the server, setup / update / backup / restore scripts
 examples/        example strategies (JSON); examples/settings/ holds --base settings files,
                  examples/searches/ parameter search files

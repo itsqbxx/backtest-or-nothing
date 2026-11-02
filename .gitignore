@@ -35,3 +35,7 @@ Thumbs.db
 
 # Cached market data (Parquet, re-downloadable from Binance)
 data/
+
+# Frontend: packages and the build (made by `npm run build`, and in the Docker image)
+frontend/node_modules/
+backtester/web_beta/

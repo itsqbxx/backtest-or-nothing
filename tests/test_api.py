@@ -95,6 +95,25 @@ def no_minute_candles(symbol, timeframe, open_times):
     raise AssertionError(f"unexpected 1m candle request for {open_times}")
 
 
+def test_the_react_frontend_is_served_at_beta_once_built(store, tmp_path, monkeypatch):
+    (tmp_path / "index.html").write_text("<div id=root></div>", encoding="utf-8")
+    monkeypatch.setattr(api, "WEB_BETA_DIR", tmp_path)
+    http = client(store)
+
+    page = http.get("/beta/")
+    assert page.status_code == 200
+    assert page.text == "<div id=root></div>"
+    assert page.headers["cache-control"] == "no-cache"
+    redirect = http.get("/beta", follow_redirects=False)
+    assert (redirect.status_code, redirect.headers["location"]) == (307, "/beta/")
+    assert "<title>Backtest or Nothing</title>" in http.get("/").text  # the old one stays at /
+
+
+def test_without_a_build_there_is_no_beta(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "WEB_BETA_DIR", tmp_path / "not-built")
+    assert client(store).get("/beta/").status_code == 404
+
+
 def no_suggest(strategy, *, language):
     raise AssertionError("no search suggestions expected")
 

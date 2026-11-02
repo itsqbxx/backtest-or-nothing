@@ -2,6 +2,16 @@
 # Run history and the candle cache live in /app/data; mount a volume there to keep them.
 # The DeepSeek API key comes from the DEEPSEEK_API_KEY environment variable at run time,
 # never from the image.
+# The React frontend (frontend/) is built in a Node stage; only its output, plain files,
+# goes into the final image, so the server runs no Node.
+FROM node:26-slim AS frontend
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+# Writes /src/backtester/web_beta (vite.config.ts: outDir).
+RUN npm run build
+
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -13,6 +23,7 @@ WORKDIR /app
 
 COPY pyproject.toml README.md constraints.txt ./
 COPY backtester ./backtester
+COPY --from=frontend /src/backtester/web_beta ./backtester/web_beta
 RUN pip install --constraint constraints.txt . && rm -rf build *.egg-info
 
 # The server settings that /api/parse fills in when a text leaves them out.

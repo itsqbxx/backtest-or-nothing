@@ -1,4 +1,5 @@
-# Checks every push and pull request: lint, offline tests, and that the Docker image builds.
+# Checks every push and pull request: lint, offline tests, the frontend (types, lint, tests,
+# build), and that the Docker image builds.
 # Tests that call Binance (network) or the paid DeepSeek API (llm) do not run here.
 name: CI
 
@@ -29,6 +30,30 @@ jobs:
         run: python -m ruff check .
       - name: Offline tests
         run: python -m pytest -q -m "not network"
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"  # the Docker image's Node
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install (exact versions from package-lock.json)
+        run: npm ci
+      - name: Types
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Tests
+        run: npm test
+      - name: Build
+        run: npm run build
 
   docker:
     runs-on: ubuntu-latest

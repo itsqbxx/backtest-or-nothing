@@ -5,5 +5,9 @@
 !constraints.txt
 !backtester/
 !examples/settings/
+!frontend/
+# Installed and built inside the image, never copied from the machine that builds it.
+frontend/node_modules
+backtester/web_beta
 **/__pycache__
 **/*.py[cod]

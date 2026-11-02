@@ -30,7 +30,7 @@ import httpx
 import pandas as pd
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -57,6 +57,9 @@ from backtester.storage import (
 DEFAULT_SETTINGS_PATH = Path("examples") / "settings" / "base.json"
 # The frontend: static HTML / CSS / JavaScript, served at /.
 WEB_DIR = Path(__file__).resolve().parent / "web"
+# The React frontend that replaces it screen by screen (built from frontend/ by
+# `npm run build`), served at /beta/ until it has every screen; absent until built.
+WEB_BETA_DIR = Path(__file__).resolve().parent / "web_beta"
 # Longest backtest window a request may ask for (about ten years of daily candles).
 MAX_WINDOW_DAYS = 3660
 
@@ -467,6 +470,16 @@ def create_app(
             "data_sha256": found.data_sha256,
             "result": found.result,
         }
+
+    if WEB_BETA_DIR.is_dir():
+
+        @app.get("/beta", include_in_schema=False)
+        def beta() -> RedirectResponse:
+            return RedirectResponse("/beta/")
+
+        app.mount(
+            "/beta", _RevalidatedStaticFiles(directory=WEB_BETA_DIR, html=True), name="web_beta"
+        )
 
     # Registered last: every path the API routes above do not match is a frontend file.
     app.mount("/", _RevalidatedStaticFiles(directory=WEB_DIR, html=True), name="web")

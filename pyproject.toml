@@ -31,7 +31,7 @@ version = { attr = "backtester.__version__" }
 include = ["backtester*"]
 
 [tool.setuptools.package-data]
-backtester = ["web/*", "web/vendor/*"]
+backtester = ["web/*", "web/vendor/*", "web_beta/*", "web_beta/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
