@@ -220,7 +220,9 @@ Planned after the private MVP; the portal will become public.
 ## Stage 5: robustness
 
 Order agreed with the user on 2026-10-29: 1m resolution, parameter search with a train /
-test split, walk-forward, multiple assets. Warnings (e.g. too few trades) were dropped.
+test split, walk-forward, multiple assets. Proposed on 2026-11-02 after walk-forward:
+search suggestions by the language model, limit and stop entry orders, short positions
+with funding, multiple assets side by side, then the shared-capital portfolio. Warnings (e.g. too few trades) were dropped.
 
 - Resolve "both levels in one candle" on 1m candles (done 2026-10-29, engine 1.2.0): engine
   decision 14; always on. The result screen shows how each flagged trade was decided and the
@@ -277,15 +279,35 @@ test split, walk-forward, multiple assets. Warnings (e.g. too few trades) were d
   days, editable. Done 2026-11-02: core, `search` command, API and screens (rounds table,
   joined equity chart, how often each combination was chosen).
 - Short positions (asked by the user on 2026-11-02; after walk-forward): today the engine is
-  long only. Binance spot cannot be sold short, so a short is a futures position: the
-  funding paid every 8 hours is either left out as a named, documented assumption (first
-  step) or downloaded. Engine: entry sells and exit buys back, the stop loss above and the
-  take profit below the entry, rule 19 on 1m candles mirrored, a new `ENGINE_VERSION`; long
-  results must not change (the reference tests stay). Schema: `"direction": "short"` first;
-  long and short in one strategy later. Also the read-back, the translator prompt and the
-  chart markers.
-- Multiple assets (moved from Stage 4): open decision, a shared-capital portfolio or the
-  same strategy on several assets side by side.
+  long only. Binance spot cannot be sold short, so a short is a perpetual futures position,
+  which pays or receives funding at every funding time (usually 00:00, 08:00 and 16:00
+  UTC): position value x the funding rate; a positive rate means longs pay shorts. Decided
+  with the user on 2026-11-02: funding is charged from the start, from Binance's public
+  funding rate history (`GET https://fapi.binance.com/fapi/v1/fundingRate`, no API key,
+  cached like the candles), never left out. Engine: entry sells and exit buys back, the
+  stop loss above and the take profit below the entry, rule 19 on 1m candles mirrored,
+  funding at every funding time while a short is open, a new `ENGINE_VERSION`; long
+  results must not change (longs stay spot positions without funding; the reference tests
+  stay). Schema: `"direction": "short"` first; long and short in one strategy later. Also
+  the read-back, the translator prompt, the chart markers and the funding total in the
+  result. Open points: the price a funding payment uses when the funding time falls inside
+  a candle (12h and 1d candles; at the open for intervals that divide 8 hours), a window
+  that starts before the perpetual contract was listed (an error, like missing candles),
+  symbols whose funding interval is not 8 hours (use the funding times from the history,
+  not a fixed clock).
+- Multiple assets (moved from Stage 4). Decided with the user on 2026-11-02: both models,
+  as two steps.
+  - Side by side (first): the same strategy run separately on a list of assets (e.g. BTC,
+    ETH, SOL, XRP), each its own backtest with its own capital, and a table comparing them.
+    It shows whether a strategy works in general or only by chance on one coin. Open
+    points: where the list lives (one run of several strategies that differ only in
+    `asset`), the comparison screen, and the search on several assets (parameters chosen
+    on all of them together).
+  - Shared-capital portfolio (later): one account trades several assets at once, with one
+    equity curve and one drawdown. Open decisions: the capital per position (e.g. equity /
+    number of assets, or the strategy's sizing), what happens when signals on several
+    assets need more cash than there is, the order of fills within one candle, and how
+    the engine rules (one action per candle, closing at the end) apply per asset.
 - Limit and stop entry orders (asked by the user on 2026-10-29, important): today every entry
   fills at the close of the signal candle (rule 1, TextToQuant's default `bar_close`), so a
   strategy like "buy when the price touches 100" or "buy on a break of the high" misses
