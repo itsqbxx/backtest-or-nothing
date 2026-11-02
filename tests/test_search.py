@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 from test_engine import ABOVE_100, BELOW_90, BOTH, START, cond, day, minutes, setup, with_bars
 
@@ -15,8 +17,11 @@ from backtester.search import (
     max_combinations,
     range_values,
     run_search,
+    run_walk_forward,
     strategy_with,
     validate_spec,
+    walk_forward_json,
+    walk_forward_rounds,
 )
 
 SMA = [cond(("sma", 2), "above", ("sma", 3))]
@@ -138,6 +143,14 @@ def spec(ranges=None, **overrides) -> dict:
         (spec(train_end="2024-01-05"), "must fall after the start"),
         (spec(train_end="5.01.2024"), "train_end must be a date"),
         (spec(extra=1), "unknown field 'extra'"),
+        (
+            spec(train_end="2024-01-03", walk_forward={"train_days": 2, "test_days": 2}),
+            "either train_end or walk_forward",
+        ),
+        (spec(walk_forward={"train_days": 2}), "needs exactly 'train_days' and 'test_days'"),
+        (spec(walk_forward={"train_days": 2, "test_days": 1}), "test_days must be a whole"),
+        (spec(walk_forward={"train_days": 2.5, "test_days": 2}), "train_days must be a whole"),
+        (spec(walk_forward={"train_days": 4, "test_days": 2}), "leaves no test part"),
         ({"strategy": strategy_json(5, SMA, SMA_EXIT)}, "ranges is required"),
         (spec(strategy={**strategy_json(5, SMA, SMA_EXIT), "asset": "x"}), "strategy.asset"),
     ],
@@ -301,3 +314,111 @@ def test_1m_candles_are_loaded_once_for_the_whole_search():
     assert requests == [[day(2)]]
     assert all(c.metrics["total_return_pct"] == pytest.approx(10) for c in result.combinations)
     assert result.data_sha256 != ""
+
+
+D = date.fromisoformat
+
+
+@pytest.mark.parametrize(
+    ("end", "rounds"),
+    [
+        # 20 days, train 7, test 5: the last test part is shorter.
+        (
+            "2024-01-20",
+            [
+                (("2024-01-01", "2024-01-07"), ("2024-01-08", "2024-01-12")),
+                (("2024-01-06", "2024-01-12"), ("2024-01-13", "2024-01-17")),
+                (("2024-01-11", "2024-01-17"), ("2024-01-18", "2024-01-20")),
+            ],
+        ),
+        # 18 days: one day would be left over, so it joins the last test part.
+        (
+            "2024-01-18",
+            [
+                (("2024-01-01", "2024-01-07"), ("2024-01-08", "2024-01-12")),
+                (("2024-01-06", "2024-01-12"), ("2024-01-13", "2024-01-18")),
+            ],
+        ),
+        # The training part fills the window: no round.
+        ("2024-01-08", []),
+    ],
+)
+def test_walk_forward_rounds_roll_by_the_test_length(end, rounds):
+    expected = [((D(a), D(b)), (D(c), D(d))) for (a, b), (c, d) in rounds]
+    assert walk_forward_rounds(D("2024-01-01"), D(end), 7, 5) == expected
+
+
+def test_walk_forward_budget_counts_every_training_part():
+    # 1000 days of 1h: train 300, test 100 gives 7 rounds of 300 days = 50 400 candles.
+    strategy = {**strategy_json(5, SMA, SMA_EXIT), "timeframe": "1h", "end": "2026-09-26"}
+    walk_forward = {"train_days": 300, "test_days": 100}
+    rounds = walk_forward_rounds(D("2024-01-01"), D("2026-09-26"), 300, 100)
+    assert len(rounds) == 7
+    assert max_combinations(parse_strategy(strategy), walk_forward) == (
+        MAX_SEARCH_CANDLE_STEPS // (7 * 300 * 24)
+    )
+
+
+def test_walk_forward_picks_on_each_training_part_and_joins_the_tests():
+    base = strategy_json(len(CLOSES), ENTRY, EXIT)
+    _, candles = setup(CLOSES, ENTRY, EXIT)
+    values = [75, 90]
+    result = run_walk_forward(
+        {
+            "strategy": base,
+            "ranges": {"value 90 vs close": {"from": 75, "to": 90, "step": 15}},
+            "metric": "total_return_pct",
+            "walk_forward": {"train_days": 3, "test_days": 2},
+        },
+        candles,
+        load_minutes=no_minutes,
+    )
+
+    def plain(value, window):
+        strategy = strategy_with(base, result.parameters, {"value 90 vs close": value})
+        strategy["start"], strategy["end"] = str(window[0]), str(window[1])
+        return run_backtest(parse_strategy(strategy), candles)
+
+    # 8 days: train d0-d2 / test d3-d4, then train d2-d4 / test d5-d7 (the day left over joins).
+    assert [(r.train, r.test) for r in result.rounds] == [
+        ((day(0).date(), day(2).date()), (day(3).date(), day(4).date())),
+        ((day(2).date(), day(4).date()), (day(5).date(), day(7).date())),
+    ]
+    growth, trades = 1.0, 0
+    for r in result.rounds:
+        train_returns = [plain(v, r.train).total_return_pct for v in values]
+        chosen = r.best.params["value 90 vs close"]
+        assert train_returns[values.index(chosen)] == max(train_returns)
+        assert values.index(chosen) == train_returns.index(max(train_returns))  # first on a tie
+        tested = plain(chosen, r.test)
+        assert r.test_metrics["total_return_pct"] == pytest.approx(tested.total_return_pct)
+        growth *= 1 + tested.total_return_pct / 100
+        trades += tested.num_trades
+
+    assert result.metrics["total_return_pct"] == pytest.approx((growth - 1) * 100)
+    assert result.metrics["num_trades"] == trades
+    assert result.metrics["buy_and_hold_pct"] == pytest.approx((70 / 80 - 1) * 100)
+    assert list(result.equity.index) == [day(i) for i in range(3, 8)]
+    joined = walk_forward_json(result)
+    assert joined["equity"][0] == [int(day(3).timestamp()), 100000.0]
+    assert len(joined["rounds"]) == 2
+
+
+def test_a_walk_forward_round_without_any_result_leaves_the_join_empty():
+    # A 1-day stop loss range of 0 is invalid, so no combination can run in any round.
+    base = strategy_json(len(CLOSES), ENTRY, EXIT, stop_loss_pct=5)
+    _, candles = setup(CLOSES, ENTRY, EXIT)
+    result = run_walk_forward(
+        {
+            "strategy": base,
+            "ranges": {"stop_loss_pct": {"from": 0, "to": 0, "step": 1}},
+            "metric": "total_return_pct",
+            "walk_forward": {"train_days": 3, "test_days": 2},
+        },
+        candles,
+        load_minutes=no_minutes,
+    )
+
+    assert all(r.best is None and r.test_metrics is None for r in result.rounds)
+    assert result.metrics is None and result.equity is None
+    assert walk_forward_json(result)["equity"] is None

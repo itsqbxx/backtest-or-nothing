@@ -3,7 +3,9 @@
 A search spec names a base strategy, a range for each parameter to vary, the metric that
 picks the best combination, and optionally the last day of a training part. With
 ``train_end`` the grid runs on start..train_end only, and the best combination is run once
-on the rest of the window (the test part), which the choice never saw.
+on the rest of the window (the test part), which the choice never saw. With
+``walk_forward`` the split is repeated on rolling windows (see ``walk_forward_rounds``) and
+the test parts are joined into one result.
 
 No network here: the candles come in, and 1m candles (engine rule 19) come through the
 ``load_minutes`` callable, shared by every combination so each 1m candle is loaded once.
@@ -21,7 +23,7 @@ from typing import Any
 
 import pandas as pd
 
-from backtester import data, pipeline
+from backtester import data, metrics, pipeline
 from backtester.engine import BacktestResult
 from backtester.schema import (
     CANDLES_PER_DAY,
@@ -77,6 +79,32 @@ class Combination:
     params: dict[str, float]
     metrics: dict[str, Any] | None  # None when the combination could not run
     error: str | None = None
+
+
+@dataclass(frozen=True)
+class Round:
+    """One walk-forward round: the grid on ``train``, its best combination on ``test``."""
+
+    train: tuple[date, date]
+    test: tuple[date, date]
+    best: Combination | None  # None when no combination could run on the training part
+    test_metrics: dict[str, Any] | None  # {"error": ...} when the test part could not run
+
+
+@dataclass(frozen=True)
+class WalkForwardResult:
+    parameters: tuple[Parameter, ...]
+    varied: tuple[str, ...]
+    metric: str
+    train_days: int
+    test_days: int
+    combinations: int  # combinations per round
+    rounds: tuple[Round, ...]
+    # The test parts joined: each round starts with the equity the previous one ended with.
+    # None when a round has no result.
+    metrics: dict[str, Any] | None
+    equity: pd.Series | None
+    data_sha256: str
 
 
 @dataclass(frozen=True)
@@ -140,7 +168,7 @@ def validate_spec(spec: Any) -> tuple[Strategy, tuple[Parameter, ...], dict[str,
     """
     if not isinstance(spec, dict):
         raise SearchSpecError(["a search must be a JSON object"])
-    allowed = {"strategy", "ranges", "metric", "train_end"}
+    allowed = {"strategy", "ranges", "metric", "train_end", "walk_forward"}
     errors = [
         f"unknown field {key!r}; allowed: {', '.join(sorted(allowed))}"
         for key in spec
@@ -176,8 +204,18 @@ def validate_spec(spec: Any) -> tuple[Strategy, tuple[Parameter, ...], dict[str,
         except ValueError as exc:
             errors.append(f"ranges.{id_}: {exc}")
 
+    walk_forward = spec.get("walk_forward")
+    rounds = None
+    if walk_forward is not None:
+        try:
+            rounds = _walk_forward_spec(walk_forward, strategy)
+        except ValueError as exc:
+            errors.append(f"walk_forward: {exc}")
+        if spec.get("train_end") is not None:
+            errors.append("use either train_end or walk_forward, not both")
+
     count = math.prod(len(v) for v in values.values())
-    limit = max_combinations(strategy)
+    limit = max_combinations(strategy, walk_forward if rounds else None)
     if count > limit:
         errors.append(
             f"the ranges give {count} combinations, more than the maximum "
@@ -201,11 +239,48 @@ def validate_spec(spec: Any) -> tuple[Strategy, tuple[Parameter, ...], dict[str,
     return strategy, parameters, values
 
 
-def max_combinations(strategy: Strategy) -> int:
+def max_combinations(strategy: Strategy, walk_forward: dict[str, int] | None = None) -> int:
     """Most combinations a search of this strategy may run: the work budget over the
-    candles of its window, and never more than MAX_SEARCH_COMBINATIONS."""
-    candles = ((strategy.end - strategy.start).days + 1) * CANDLES_PER_DAY[strategy.timeframe]
-    return min(MAX_SEARCH_COMBINATIONS, MAX_SEARCH_CANDLE_STEPS // candles)
+    candles of its window (with walk-forward: of every training part, since each round runs
+    the whole grid), and never more than MAX_SEARCH_COMBINATIONS."""
+    if walk_forward is None:
+        days = (strategy.end - strategy.start).days + 1
+    else:
+        rounds = walk_forward_rounds(
+            strategy.start, strategy.end, walk_forward["train_days"], walk_forward["test_days"]
+        )
+        days = len(rounds) * walk_forward["train_days"]
+    return min(
+        MAX_SEARCH_COMBINATIONS,
+        MAX_SEARCH_CANDLE_STEPS // (days * CANDLES_PER_DAY[strategy.timeframe]),
+    )
+
+
+def walk_forward_rounds(
+    start: date, end: date, train_days: int, test_days: int
+) -> list[tuple[tuple[date, date], tuple[date, date]]]:
+    """The (train, test) windows of a walk-forward over start..end.
+
+    The training part has a fixed length and rolls forward by ``test_days`` each round
+    (decided with the user on 2026-11-02), so the test parts follow each other without a
+    gap from start + train_days to end. The last test part ends at ``end`` and may be
+    shorter; a single day left over joins the last test part, because a backtest needs at
+    least two days.
+    """
+    rounds = []
+    train_start = start
+    while True:
+        train_end = train_start + timedelta(days=train_days - 1)
+        test_start = train_end + timedelta(days=1)
+        if test_start >= end:
+            return rounds
+        test_end = min(test_start + timedelta(days=test_days - 1), end)
+        if (end - test_end).days == 1:
+            test_end = end
+        rounds.append(((train_start, train_end), (test_start, test_end)))
+        if test_end == end:
+            return rounds
+        train_start += timedelta(days=test_days)
 
 
 def strategy_with(base: dict[str, Any], parameters, params: dict[str, float]) -> dict[str, Any]:
@@ -238,6 +313,8 @@ def run_search(
     Raises SearchSpecError for an invalid spec; a combination that fails validation or
     cannot run is reported in its row instead.
     """
+    if spec.get("walk_forward") is not None:
+        raise ValueError("a walk-forward spec runs with run_walk_forward")
     strategy, parameters, values = validate_spec(spec)
     train_end = spec.get("train_end")
     train = (strategy.start, date.fromisoformat(train_end) if train_end else strategy.end)
@@ -273,6 +350,112 @@ def run_search(
     )
 
 
+def run_walk_forward(
+    spec: dict[str, Any],
+    candles: pd.DataFrame,
+    *,
+    load_minutes: pipeline.MinuteLoader,
+    progress: Progress | None = None,
+) -> WalkForwardResult:
+    """Run the grid on the training part of every round and the best combination of each
+    round on its test part; join the test parts. Raises SearchSpecError for an invalid spec.
+    """
+    strategy, parameters, values = validate_spec(spec)
+    walk_forward = spec.get("walk_forward")
+    if walk_forward is None:
+        raise ValueError("a spec without walk_forward runs with run_search")
+    windows = walk_forward_rounds(
+        strategy.start, strategy.end, walk_forward["train_days"], walk_forward["test_days"]
+    )
+    loader = _MinuteCache(load_minutes)
+    ids = list(values)
+    grid = list(itertools.product(*(values[id_] for id_ in ids)))
+    total = len(windows) * len(grid)
+
+    rounds, tested = [], []
+    for r, (train, test) in enumerate(windows):
+        combinations = []
+        for i, point in enumerate(grid, start=1):
+            params = dict(zip(ids, point, strict=True))
+            combinations.append(
+                _run_one(spec["strategy"], parameters, params, train, candles, loader)
+            )
+            if progress is not None:
+                progress(r * len(grid) + i, total)
+        best = _best(combinations, spec["metric"])
+        if best is None:
+            rounds.append(Round(train, test, None, None))
+            tested.append(None)
+            continue
+        combination, result = _run_window(
+            spec["strategy"], parameters, combinations[best].params, test, candles, loader
+        )
+        test_metrics = (
+            combination.metrics if combination.error is None else {"error": combination.error}
+        )
+        rounds.append(Round(train, test, combinations[best], test_metrics))
+        tested.append(result)
+
+    joined_metrics, equity = None, None
+    if all(result is not None for result in tested):
+        equity = _joined_equity(tested, strategy.initial_capital)
+        first, last = windows[0][1][0], windows[-1][1][1]
+        index = candles.index
+        in_tests = (index >= pd.Timestamp(first, tz="UTC")) & (
+            index < pd.Timestamp(last + timedelta(days=1), tz="UTC")
+        )
+        joined_metrics = {
+            "total_return_pct": metrics.total_return_pct(
+                float(equity.iloc[-1]), strategy.initial_capital
+            ),
+            "max_drawdown_pct": metrics.max_drawdown_pct(equity),
+            "num_trades": sum(result.num_trades for result in tested),
+            "buy_and_hold_pct": metrics.buy_and_hold_pct(candles.loc[in_tests, "close"]),
+        }
+        joined_metrics["return_over_drawdown"] = metric_value(
+            joined_metrics, "return_over_drawdown"
+        )
+    return WalkForwardResult(
+        parameters=parameters,
+        varied=tuple(id_ for id_ in ids if len(values[id_]) > 1),
+        metric=spec["metric"],
+        train_days=walk_forward["train_days"],
+        test_days=walk_forward["test_days"],
+        combinations=len(grid),
+        rounds=tuple(rounds),
+        metrics=joined_metrics,
+        equity=equity,
+        data_sha256=loader.data_sha256(candles),
+    )
+
+
+def _joined_equity(results: list[BacktestResult], initial_capital: float) -> pd.Series:
+    """The equity curves of the test parts, each scaled to start where the previous ended."""
+    parts, scale = [], 1.0
+    for result in results:
+        parts.append(result.equity * scale)
+        scale *= result.final_equity / initial_capital
+    return pd.concat(parts)
+
+
+def _walk_forward_spec(walk_forward: Any, strategy: Strategy) -> list:
+    if not isinstance(walk_forward, dict) or set(walk_forward) != {"train_days", "test_days"}:
+        raise ValueError("needs exactly 'train_days' and 'test_days'")
+    for key in ("train_days", "test_days"):
+        value = walk_forward[key]
+        if not isinstance(value, int) or isinstance(value, bool) or value < 2:
+            raise ValueError(f"{key} must be a whole number of days, at least 2")
+    rounds = walk_forward_rounds(
+        strategy.start, strategy.end, walk_forward["train_days"], walk_forward["test_days"]
+    )
+    if not rounds:
+        days = (strategy.end - strategy.start).days + 1
+        raise ValueError(
+            f"train_days {walk_forward['train_days']} leaves no test part in the {days}-day window"
+        )
+    return rounds
+
+
 def metric_value(metrics: dict[str, Any], metric: str) -> float | None:
     if metric == "return_over_drawdown":
         drawdown = metrics["max_drawdown_pct"]
@@ -281,16 +464,22 @@ def metric_value(metrics: dict[str, Any], metric: str) -> float | None:
 
 
 def _run_one(base, parameters, params, window, candles, loader) -> Combination:
+    return _run_window(base, parameters, params, window, candles, loader)[0]
+
+
+def _run_window(
+    base, parameters, params, window, candles, loader
+) -> tuple[Combination, BacktestResult | None]:
     strategy_json = strategy_with(base, parameters, params)
     strategy_json["start"], strategy_json["end"] = str(window[0]), str(window[1])
     try:
         strategy = parse_strategy(strategy_json)
         backtest = pipeline.run_with_minutes(strategy, candles, load_minutes=loader)
     except StrategyValidationError as exc:
-        return Combination(params, None, "; ".join(exc.errors))
+        return Combination(params, None, "; ".join(exc.errors)), None
     except ValueError as exc:
-        return Combination(params, None, str(exc))
-    return Combination(params, _metrics(backtest.result))
+        return Combination(params, None, str(exc)), None
+    return Combination(params, _metrics(backtest.result)), backtest.result
 
 
 def _metrics(result: BacktestResult) -> dict[str, Any]:
@@ -352,19 +541,23 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _parameters_json(parameters: tuple[Parameter, ...]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": p.id,
+            "kind": p.kind,
+            "current": p.current,
+            "places": list(p.places),
+            "indicator": p.indicator,
+        }
+        for p in parameters
+    ]
+
+
 def result_json(result: SearchResult) -> dict[str, Any]:
     """The whole result as JSON: every combination, the best one and the test part."""
     return {
-        "parameters": [
-            {
-                "id": p.id,
-                "kind": p.kind,
-                "current": p.current,
-                "places": list(p.places),
-                "indicator": p.indicator,
-            }
-            for p in result.parameters
-        ],
+        "parameters": _parameters_json(result.parameters),
         "varied": list(result.varied),
         "metric": result.metric,
         "train": [str(day) for day in result.train],
@@ -375,6 +568,48 @@ def result_json(result: SearchResult) -> dict[str, Any]:
         ],
         "best": result.best,
         "test_metrics": result.test_metrics,
+    }
+
+
+def walk_forward_json(result: WalkForwardResult) -> dict[str, Any]:
+    """A walk-forward result as JSON: every round and the joined test parts.
+
+    ``equity`` is [candle open time in Unix seconds, equity] for every close of the tests.
+    """
+    equity = None
+    if result.equity is not None:
+        seconds = result.equity.index.as_unit("s").asi8
+        equity = [[int(t), float(v)] for t, v in zip(seconds, result.equity, strict=True)]
+    return {
+        "parameters": _parameters_json(result.parameters),
+        "varied": list(result.varied),
+        "metric": result.metric,
+        "walk_forward": {"train_days": result.train_days, "test_days": result.test_days},
+        "combinations": result.combinations,
+        "rounds": [
+            {
+                "train": [str(day) for day in r.train],
+                "test": [str(day) for day in r.test],
+                "best": None
+                if r.best is None
+                else {"params": r.best.params, "metrics": r.best.metrics},
+                "test_metrics": r.test_metrics,
+            }
+            for r in result.rounds
+        ],
+        "metrics": result.metrics,
+        "equity": equity,
+    }
+
+
+def walk_forward_summary_json(result: WalkForwardResult) -> dict[str, Any]:
+    """The headline of a walk-forward result, for the history list."""
+    return {
+        "metric": result.metric,
+        "walk_forward": {"train_days": result.train_days, "test_days": result.test_days},
+        "combinations": result.combinations,
+        "rounds": len(result.rounds),
+        "metrics": result.metrics,
     }
 
 

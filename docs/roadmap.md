@@ -252,12 +252,22 @@ test split, walk-forward, multiple assets. Warnings (e.g. too few trades) were d
 - Search ranges proposed by the language model (asked by the user on 2026-10-29): a button
   on the search form asks DeepSeek for sensible ranges of the strategy's parameters (e.g.
   SMA 5-50 step 5 for a fast average, RSI thresholds 20-40, stop loss 2-10 %), within the
-  work budget, with a short reason for each. Like a translation, it only proposes: the
+  work budget, with a short reason for each, and the split settings too (the end of the
+  training part, or the walk-forward train and test lengths). Like a translation, it only
+  proposes: the
   ranges fill the form, stay editable, and nothing runs until the user presses Start; the
   model never sees results, so it cannot pick ranges around the best ones. Open points: the
   prompt (timeframe, indicator, window length as input), a validation of the answer like
   `validate_spec`, recorded answers for the tests, and the cost per click.
-- Walk-forward testing: the split repeated on rolling windows.
+- Walk-forward testing: the split repeated on rolling windows. Decided with the user on
+  2026-11-02: `"walk_forward": {"train_days", "test_days"}` in the search spec (instead of
+  `train_end`); the training part keeps its length and rolls forward by the test length, so
+  the test parts follow each other to the end of the window (the last one may be shorter; a
+  single day left over joins it); every round is its own backtest, so a position open at
+  the end of a test part is closed there (rule 7); each round runs the whole grid, so the
+  work budget counts every training part; only the best combination of each round is kept
+  (no heatmap); the joined result chains the test parts' equity. The form suggests 365 / 90
+  days, editable. Core and `search` command done 2026-11-02; API and screens next.
 - Multiple assets (moved from Stage 4): open decision, a shared-capital portfolio or the
   same strategy on several assets side by side.
 - Limit and stop entry orders (asked by the user on 2026-10-29, important): today every entry

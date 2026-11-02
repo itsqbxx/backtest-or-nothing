@@ -91,6 +91,12 @@ combinations x window candles up to 250 million (e.g. about 5 200 combinations o
 of 15m), and never more than 50 000 combinations. It prints the ten best
 combinations and the test result.
 
+With `"walk_forward": {"train_days": 365, "test_days": 90}` instead of `train_end`
+(`examples/searches/sol_sma_walk_forward.json`) the split repeats: the grid runs on 365 days,
+its best combination on the next 90, then both move forward 90 days, to the end of the
+window. It prints every round's choice and the test parts joined into one result; the work
+limit counts the grid of every round.
+
 ### From a text to a strategy
 
 `translate` needs a DeepSeek API key in the `DEEPSEEK_API_KEY` environment variable. On

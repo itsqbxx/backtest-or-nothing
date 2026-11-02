@@ -21,7 +21,14 @@ from backtester.describe import describe
 from backtester.engine import WARMUP_BARS, BacktestResult
 from backtester.pipeline import run_with_minutes
 from backtester.schema import Strategy, StrategyValidationError, parse_strategy
-from backtester.search import SearchResult, SearchSpecError, run_search, validate_spec
+from backtester.search import (
+    SearchResult,
+    SearchSpecError,
+    WalkForwardResult,
+    run_search,
+    run_walk_forward,
+    validate_spec,
+)
 from backtester.translate import TranslationError, fill_missing, missing_fields, translate
 
 # The API listens on this computer only by default; until HTTPS and a password exist
@@ -239,12 +246,58 @@ def _search(path: Path, cache_dir: Path) -> int:
             cache_dir=cache_dir,
             allow_gaps=True,
         )
-        result = run_search(spec, candles, load_minutes=load_minute_candles, progress=progress)
+        if spec.get("walk_forward") is not None:
+            walk_forward = run_walk_forward(
+                spec, candles, load_minutes=load_minute_candles, progress=progress
+            )
+        else:
+            result = run_search(spec, candles, load_minutes=load_minute_candles, progress=progress)
     except (DataError, httpx.HTTPError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(format_search(result))
+    if spec.get("walk_forward") is not None:
+        print(format_walk_forward(walk_forward))
+    else:
+        print(format_search(result))
     return 0
+
+
+def format_walk_forward(result: WalkForwardResult) -> str:
+    """Every round with its chosen combination, then the joined test parts."""
+    ids = result.varied or tuple(p.id for p in result.parameters)
+    lines = [
+        f"walk-forward: {len(result.rounds)} rounds of {result.train_days} training days and "
+        f"{result.test_days} test days, {result.combinations} combinations each, "
+        f"ranked by {result.metric}",
+        "",
+        "train                     test                    "
+        + "  ".join(f"{id_:>14}" for id_ in ids)
+        + "     train      test",
+    ]
+    for r in result.rounds:
+        dates = f"{r.train[0]} .. {r.train[1]}  {r.test[0]} .. {r.test[1]}"
+        if r.best is None:
+            lines.append(f"{dates}  no combination could run")
+            continue
+        chosen = "  ".join(f"{r.best.params[id_]:>14g}" for id_ in ids)
+        train_return = f"{r.best.metrics['total_return_pct']:+8.2f}%"
+        if "error" in r.test_metrics:
+            lines.append(f"{dates}  {chosen}  {train_return}  error: {r.test_metrics['error']}")
+        else:
+            lines.append(
+                f"{dates}  {chosen}  {train_return}  {r.test_metrics['total_return_pct']:+8.2f}%"
+            )
+    m = result.metrics
+    lines.append("")
+    if m is None:
+        lines.append("the test parts cannot be joined: a round has no result")
+    else:
+        lines.append(
+            f"test parts joined: return {m['total_return_pct']:+.2f}%  drawdown "
+            f"{m['max_drawdown_pct']:+.2f}%  trades {m['num_trades']}  buy & hold "
+            f"{m['buy_and_hold_pct']:+.2f}%"
+        )
+    return "\n".join(lines)
 
 
 def format_search(result: SearchResult, top: int = 10) -> str:
