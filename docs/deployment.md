@@ -2,14 +2,14 @@
 
 The app runs on the owner's home server (Ubuntu, x86-64) in Docker Compose: the app
 container and Caddy in front of it, which asks for a password. The site is published only on
-the server's **Tailscale** address (`http://100.109.47.97:8090`): devices without Tailscale,
+the server's **Tailscale** address (`http://<tailscale-ip>:8090`): devices without Tailscale,
 on the home network or the internet, cannot reach it. Plain HTTP is acceptable because
 Tailscale encrypts the traffic; HTTPS comes with a domain (Stage 3D).
 
 ```
-browser ──Tailscale──▶ 100.109.47.97:8090 ─▶ caddy (password) ─▶ app:8000 ─▶ Binance, DeepSeek
-                                                                   └─ volume app-data:
-                                                                      runs.sqlite3, candle cache
+browser ──Tailscale──▶ <tailscale-ip>:8090 ─▶ caddy (password) ─▶ app:8000 ─▶ Binance, DeepSeek
+                                                                    └─ volume app-data:
+                                                                       runs.sqlite3, candle cache
 ```
 
 ## Where things are on the server
@@ -24,7 +24,7 @@ browser ──Tailscale──▶ 100.109.47.97:8090 ─▶ caddy (password) ─�
 | Logs of the scheduled jobs | `~/backups/backtest-or-nothing/backup.log`, `boot.log` |
 
 All commands below run on the server from `~/backtest-or-nothing`. From the laptop:
-`ssh kuba@100.109.47.97` (the SSH key is in KeePassXC; unlock the database first).
+`ssh user@<tailscale-ip>` (the SSH key is in KeePassXC; unlock the database first).
 
 ## First installation
 
@@ -45,8 +45,8 @@ All commands below run on the server from `~/backtest-or-nothing`. From the lapt
 6. `docker compose -f deploy/compose.yaml up -d --build`
 7. Scheduled jobs, `crontab -e`:
    ```
-   17 3 * * * bash /home/kuba/backtest-or-nothing/deploy/backup.sh >> /home/kuba/backups/backtest-or-nothing/backup.log 2>&1
-   @reboot bash /home/kuba/backtest-or-nothing/deploy/start-after-boot.sh >> /home/kuba/backups/backtest-or-nothing/boot.log 2>&1
+   17 3 * * * bash /home/<user>/backtest-or-nothing/deploy/backup.sh >> /home/<user>/backups/backtest-or-nothing/backup.log 2>&1
+   @reboot bash /home/<user>/backtest-or-nothing/deploy/start-after-boot.sh >> /home/<user>/backups/backtest-or-nothing/boot.log 2>&1
    ```
 
 ## Everyday tasks

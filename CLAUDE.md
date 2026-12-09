@@ -104,10 +104,10 @@ DeepSeek API carry the `llm` marker and run only with `--run-llm` (key in `DEEPS
 ## Server (Stage 3C)
 
 The private MVP runs on the owner's home server, reachable only through Tailscale
-(`http://100.109.47.97:8090`, behind a Caddy password). Everything about it is in
+(`http://<tailscale-ip>:8090`, behind a Caddy password). Everything about it is in
 [docs/deployment.md](docs/deployment.md); `deploy/` holds the Compose file and the scripts.
 
-- SSH: `ssh kuba@100.109.47.97`. The key lives in the owner's KeePassXC; when SSH is
+- SSH: `ssh user@<tailscale-ip>`. The key lives in the owner's KeePassXC; when SSH is
   refused, the database is locked: ask the owner to unlock it, never ask for a password.
 - Deploy with `bash deploy/update.sh` on the server (it backs up the run history first). The
   server tracks a branch of the GitHub repository: push first, then update.
