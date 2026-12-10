@@ -40,6 +40,12 @@ export const pl = {
     older: "Starsze →",
     range: "{{first}}–{{last}} z {{total}}",
   },
+  theme: {
+    toLight: "☀ Jasny",
+    toDark: "☾ Ciemny",
+    toLightHint: "Włącz jasny motyw",
+    toDarkHint: "Włącz ciemny motyw",
+  },
   result: {
     title: "Wynik #{{id}}",
     loading: "Wczytuję wynik…",

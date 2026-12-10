@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation } from "react-router";
 
+import { setTheme, useTheme } from "../theme";
+
 type Section = "strategy" | "history" | "searches";
 
 // The top-bar entry a screen belongs to: a result belongs to the history, a search form
@@ -33,6 +35,7 @@ export function Layout() {
             </Link>
           ))}
         </nav>
+        <ThemeSwitch />
       </header>
       <main id="app" aria-live="polite">
         <Outlet />
@@ -48,5 +51,20 @@ export function Layout() {
         </p>
       </footer>
     </>
+  );
+}
+
+function ThemeSwitch() {
+  const { t } = useTranslation();
+  const light = useTheme() === "light";
+  return (
+    <button
+      type="button"
+      className="theme-switch"
+      title={light ? t("theme.toDarkHint") : t("theme.toLightHint")}
+      onClick={() => setTheme(light ? "dark" : "light")}
+    >
+      {light ? t("theme.toDark") : t("theme.toLight")}
+    </button>
   );
 }

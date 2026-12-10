@@ -12,6 +12,7 @@ import { type RefObject, useEffect, useRef } from "react";
 
 import type { RunResult } from "../api/types";
 import { formatPrice } from "../format";
+import { useTheme } from "../theme";
 
 // Indicator lines take the colors --line-1 ... --line-6 (styles.css), in order.
 export const LINE_COLORS = 6;
@@ -38,6 +39,8 @@ interface Props {
 // equity curve in a second pane below.
 export function ResultChart({ result, timeframe, locale, chartRef }: Props) {
   const container = useRef<HTMLDivElement>(null);
+  // Colors come from CSS, so a theme change draws the chart again.
+  const theme = useTheme();
 
   useEffect(() => {
     if (container.current === null) return;
@@ -137,7 +140,7 @@ export function ResultChart({ result, timeframe, locale, chartRef }: Props) {
       chartRef.current = null;
       chart.remove();
     };
-  }, [result, timeframe, locale, chartRef]);
+  }, [result, timeframe, locale, chartRef, theme]);
 
   return <div className="chart" ref={container} />;
 }

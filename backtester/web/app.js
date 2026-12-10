@@ -1675,5 +1675,25 @@ function searchRow(search) {
           SEARCH_STATUS[search.status])));
 }
 
+// Dark is the default; the choice is stored under "theme", shared with the React frontend.
+// index.html applies it before the first paint. Charts read their colors from CSS, so the
+// current screen is drawn again.
+const themeSwitch = document.getElementById("theme-switch");
+
+function showThemeSwitch() {
+  const light = document.documentElement.dataset.theme === "light";
+  themeSwitch.textContent = light ? "☾ Ciemny" : "☀ Jasny";
+  themeSwitch.title = light ? "Włącz ciemny motyw" : "Włącz jasny motyw";
+}
+
+themeSwitch.addEventListener("click", () => {
+  const theme = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem("theme", theme); } catch { /* the choice lasts until the page closes */ }
+  showThemeSwitch();
+  route();
+});
+
+showThemeSwitch();
 window.addEventListener("hashchange", route);
 route();
